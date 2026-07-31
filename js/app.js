@@ -74,6 +74,7 @@ const App = {
     document.getElementById('btnAddTransaction').addEventListener('click', () => {
       this.openAddTransactionModal();
     });
+    document.getElementById('btnBatchEdit').addEventListener('click', () => this.toggleBatchEdit());
 
     // 儲存交易
     document.getElementById('btnSaveTransaction').addEventListener('click', () => {
@@ -144,7 +145,7 @@ const App = {
 
     // 防止離開頁面時遺失未儲存變更
     window.addEventListener('beforeunload', e => {
-      if (AppState.isDirty) {
+      if (AppState.isDirty || (UIBatchEdit.active && UIBatchEdit.isDirty())) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -174,6 +175,7 @@ const App = {
     if (AppState.isDirty) {
       if (!confirm('有未儲存的變更，確定要登出嗎？')) return;
     }
+    if (UIBatchEdit.active) UIBatchEdit.exit(true);
     GoogleDrive.signOut();
     Object.assign(AppState, { backupData: null, currentAccountId: null, isDirty: false, selectedFileId: null, selectedFileName: null });
     this._refreshUI();
@@ -222,6 +224,7 @@ const App = {
   },
 
   async importFromDrive(fileId, fileName) {
+    if (!(await this._guardBatchLeave())) return;
     UI.loading(`下載 ${fileName}...`);
     try {
       const buf = await GoogleDrive.downloadFile(fileId);
@@ -237,6 +240,7 @@ const App = {
   },
 
   async importLocalFile(file) {
+    if (!(await this._guardBatchLeave())) return;
     UITransaction.closeModal('filePickerModal');
     UI.loading(`解析 ${file.name}...`);
     try {
@@ -252,6 +256,7 @@ const App = {
   },
 
   _loadData(data, fileId, fileName) {
+    if (UIBatchEdit.active) UIBatchEdit.exit(true);
     AppState.backupData     = data;
     AppState.selectedFileId  = fileId;
     AppState.selectedFileName = fileName;
@@ -278,6 +283,7 @@ const App = {
 
   async exportToGoogleDrive() {
     if (!AppState.backupData) return;
+    if (!(await this._guardBatchExport())) return;
 
     // 驗證
     const warns = validateBackupData(AppState.backupData);
@@ -326,6 +332,7 @@ const App = {
    */
   async downloadLocalFile() {
     if (!AppState.backupData) return;
+    if (!(await this._guardBatchExport())) return;
 
     // 資料驗證（非阻擋性警告）
     const warns = validateBackupData(AppState.backupData);
@@ -371,10 +378,44 @@ const App = {
 
   // ── 帳本切換 ──────────────────────────────────────────────────────────────
 
-  switchAccount(accountId) {
+  async switchAccount(accountId) {
+    if (!(await this._guardBatchLeave())) return;
     AppState.currentAccountId = accountId;
     this._renderTabBar();
     this._renderAccountPanel();
+  },
+
+  async toggleBatchEdit() {
+    if (UIBatchEdit.active) {
+      const exited = await UIBatchEdit.exit();
+      if (!exited) return;
+    } else {
+      UIBatchEdit.enter(AppState.currentAccountId);
+    }
+    const active = UIBatchEdit.active;
+    document.getElementById('transactionList').hidden = active;
+    document.getElementById('batchEditContainer').hidden = !active;
+    document.getElementById('btnAddTransaction').hidden = active;
+    document.getElementById('btnBatchEdit').textContent = active ? '✕ 離開批次編輯' : '⚏ 批次編輯';
+  },
+
+  async _guardBatchLeave() {
+    if (!UIBatchEdit.active) return true;
+    if (UIBatchEdit.isDirty()) {
+      const ok = await this._confirm(UIBatchEdit.MSG.leave(UIBatchEdit._dirtyRows().length));
+      if (!ok) return false;
+    }
+    await UIBatchEdit.exit(true);
+    document.getElementById('transactionList').hidden = false;
+    document.getElementById('batchEditContainer').hidden = true;
+    document.getElementById('btnAddTransaction').hidden = false;
+    document.getElementById('btnBatchEdit').textContent = '⚏ 批次編輯';
+    return true;
+  },
+
+  async _guardBatchExport() {
+    if (!UIBatchEdit.active || !UIBatchEdit.isDirty()) return true;
+    return this._confirm(UIBatchEdit.MSG.export);
   },
 
   // ── 帳本 CRUD ─────────────────────────────────────────────────────────────
@@ -528,7 +569,10 @@ const App = {
     const data = AppState.backupData;
     if (!data || !AppState.currentAccountId) return;
 
-    const fd = UITransaction.getTransactionFormData(AppState.currentAccountId);
+    const transactionAccountId = UITransaction.editingId
+      ? (UITransaction.editingSourceAccountId || AppState.currentAccountId)
+      : AppState.currentAccountId;
+    const fd = UITransaction.getTransactionFormData(transactionAccountId);
 
     // 基本驗證
     if (!fd.datetime || isNaN(parseInt(fd.datetime))) {
@@ -555,7 +599,11 @@ const App = {
     this._markDirty();
     UITransaction.closeModal('transactionModal');
     this._renderTabBar();
-    this._renderAccountPanel();
+    if (UIBatchEdit.active && UITransaction.editingId) {
+      UIBatchEdit.refreshBaseline(UITransaction.editingId);
+    } else {
+      this._renderAccountPanel();
+    }
     UI.toast(UITransaction.editingId ? '交易已更新' : '交易已新增', 'success');
   },
 

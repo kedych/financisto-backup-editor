@@ -306,6 +306,12 @@ body {
 .account-balance { font-size: 1rem; font-weight: 700; }
 .account-balance.positive { color: var(--income-color); }
 .account-balance.negative { color: var(--expense-color); }
+.account-actions { display: flex; align-items: center; gap: 8px; }
+.account-header .btn-secondary {
+  background: var(--surface); color: var(--primary);
+  border: 1px solid var(--primary);
+}
+.account-header .btn-secondary:hover:not(:disabled) { background: var(--primary-50); }
 
 /* ── 交易列表 ── */
 .transaction-list {
@@ -391,6 +397,105 @@ body {
 }
 .btn-act:hover { background: var(--primary-50); transform: scale(1.1); }
 .btn-act.delete-btn:hover { background: #FFEBEE; }
+
+/* ============================================================
+   批次編輯網格
+   ============================================================ */
+.batch-edit-container {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+  background: var(--surface);
+}
+.batch-toolbar {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.batch-toolbar .btn-secondary {
+  background: var(--surface); color: var(--primary);
+  border: 1px solid var(--border);
+}
+.batch-toolbar .btn-secondary:hover:not(:disabled) { background: var(--primary-50); }
+.batch-toolbar .btn-primary { background: var(--primary); color: #fff; }
+.batch-toolbar .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
+.batch-toolbar-spacer { flex: 1; }
+.batch-stats { color: var(--text-sec); font-size: .8rem; white-space: nowrap; }
+.batch-grid-wrap {
+  flex: 1; min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: #F8FAFC;
+}
+.batch-grid {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%; min-width: 940px;
+  font-size: 13px;
+  background: var(--surface);
+}
+.batch-grid td,
+.batch-grid th {
+  height: 28px;
+  border: 1px solid #D0D7DE;
+  padding: 2px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.batch-grid thead th {
+  position: sticky; top: 0; z-index: 3;
+  height: 32px;
+  background: var(--primary-dark);
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+}
+.batch-grid tbody tr:not(.row-readonly):not(.row-deleted) td[data-c]:not([data-c="0"]) { cursor: cell; }
+.batch-grid td.cell-selected { background: rgba(31,111,235,.15); }
+.batch-grid td.cell-anchor { box-shadow: inset 0 0 0 2px #1F6FEB; }
+.batch-grid td.cell-dirty { background: #FFF8DC; }
+.batch-grid td.cell-error {
+  background: #FFE0E0;
+  border-bottom: 1px dashed var(--error);
+}
+.batch-grid .row-new td { background: #F0FFF0; }
+.batch-grid .row-new td.cell-selected { background: #DCEFE8; }
+.batch-grid .row-deleted td { color: #8A8A8A; text-decoration: line-through; background: #F3F4F6; }
+.batch-grid .row-readonly td { color: #777; background: #F5F5F5; }
+.batch-grid .batch-amount { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.batch-grid .batch-amount.income { color: var(--income-color); }
+.batch-grid .batch-amount.expense { color: var(--expense-color); }
+.cell-editor {
+  width: 100%; height: 23px;
+  border: none; outline: 2px solid #1F6FEB;
+  background: #fff; color: var(--text);
+  font: inherit; padding: 1px 4px;
+}
+.batch-new-separator td {
+  height: 30px;
+  background: #E9EEF5;
+  color: var(--text-sec);
+  text-align: center;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.btn-batch-row-edit {
+  float: right;
+  padding: 1px 2px;
+  border: 0; background: transparent;
+  cursor: pointer; line-height: 1;
+}
+.batch-diff-list { margin-top: 12px; border-top: 1px solid var(--border); }
+.batch-diff-item {
+  padding: 7px 4px;
+  border-bottom: 1px solid #EEE;
+  color: var(--text-sec);
+  font-size: .82rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* ============================================================
    Modal
@@ -625,6 +730,9 @@ body {
   #btnAddAccount:hover { background: rgba(255,255,255,.3); }
 
   .account-header { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .account-actions { width: 100%; flex-wrap: wrap; }
+  .batch-toolbar { overflow-x: auto; align-items: center; }
+  .batch-stats { order: 5; width: 100%; }
   .transaction-list { padding: 10px; }
   .tx-table th, .tx-table td { padding: 7px 9px; font-size: .8rem; }
   .col-cat { display: none; }

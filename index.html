@@ -93,9 +93,33 @@
         <h2 id="accountTitle">—</h2>
         <span id="accountBalance" class="account-balance">—</span>
       </div>
-      <button id="btnAddTransaction" class="btn btn-primary">＋ 新增交易</button>
+      <div class="account-actions">
+        <button id="btnBatchEdit" class="btn btn-secondary">⚏ 批次編輯</button>
+        <button id="btnAddTransaction" class="btn btn-primary">＋ 新增交易</button>
+      </div>
     </div>
     <div id="transactionList" class="transaction-list"></div>
+    <div id="batchEditContainer" class="batch-edit-container" hidden>
+      <div id="batchToolbar" class="batch-toolbar">
+        <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增 10 列</button>
+        <button id="btnBatchDeleteRows" class="btn btn-sm btn-secondary">🗑 刪除選取列</button>
+        <button id="btnBatchUndo" class="btn btn-sm btn-secondary" disabled>↩ 復原</button>
+        <button id="btnBatchRedo" class="btn btn-sm btn-secondary" disabled>↪ 重做</button>
+        <span id="batchStats" class="batch-stats"></span>
+        <span class="batch-toolbar-spacer"></span>
+        <button id="btnBatchCancel" class="btn btn-sm btn-secondary">取消</button>
+        <button id="btnBatchApply" class="btn btn-sm btn-primary">✔ 套用變更</button>
+      </div>
+      <div id="batchGridWrap" class="batch-grid-wrap" tabindex="0">
+        <table id="batchGrid" class="batch-grid"></table>
+      </div>
+      <datalist id="batchDlCategory"></datalist>
+      <datalist id="batchDlPayee"></datalist>
+      <datalist id="batchDlAccount"></datalist>
+      <datalist id="batchDlStatus">
+        <option value="UR"><option value="PN"><option value="CL"><option value="RC"><option value="RS">
+      </datalist>
+    </div>
   </div>
 </div>
 
@@ -283,6 +307,26 @@
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
+     Modal：批次編輯差異預覽
+     ════════════════════════════════════════════════════════════ -->
+<div id="batchDiffModal" class="modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3>批次變更預覽</h3>
+    </div>
+    <div class="modal-body">
+      <p id="batchDiffSummary"></p>
+      <div id="batchDiffList" class="batch-diff-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button id="batchDiffCancel" class="btn btn-text">取消</button>
+      <button id="batchDiffOk" class="btn btn-primary" style="background:var(--primary);color:#fff;">確定套用</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
      Loading Overlay
      ════════════════════════════════════════════════════════════ -->
 <div id="loadingOverlay" class="loading-overlay" hidden>
@@ -307,6 +351,7 @@
 <script src="js/google-drive.js"></script>
 <script src="js/ui-tabs.js"></script>
 <script src="js/ui-transaction.js"></script>
+<script src="js/ui-batch-edit.js"></script>
 <script src="js/app.js"></script>
 
 </body>

@@ -11,6 +11,8 @@ console.log('📄 ui-transaction.js 已加載');
 const UITransaction = {
   /** 目前編輯中的交易 _id（null = 新增模式） */
   editingId: null,
+  /** 編輯轉帳時固定使用原始來源帳本，避免從轉入側開啟後翻轉方向 */
+  editingSourceAccountId: null,
   /** 目前編輯中的帳本 _id（null = 新增模式） */
   editingAccountId: null,
 
@@ -207,6 +209,7 @@ const UITransaction = {
    */
   openAddModal(accountId, accounts, categories, payees) {
     this.editingId = null;
+    this.editingSourceAccountId = accountId;
     document.getElementById('transactionModalTitle').textContent = '新增交易';
     document.getElementById('transactionForm').reset();
 
@@ -234,6 +237,7 @@ const UITransaction = {
    */
   openEditModal(tx, accounts, categories, payees) {
     this.editingId = tx._id;
+    this.editingSourceAccountId = tx.from_account_id;
     document.getElementById('transactionModalTitle').textContent = '編輯交易';
 
     this._fillCategories(categories);
