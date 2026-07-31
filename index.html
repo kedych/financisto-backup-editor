@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Financisto Backup Editor</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- pako：瀏覽器端 GZip 解壓縮/壓縮 -->
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+</head>
+<body>
+
+<!-- ════════════════════════════════════════════════════════════
+     Header
+     ════════════════════════════════════════════════════════════ -->
+<header class="app-header">
+  <div class="header-left">
+    <span class="header-icon">💰</span>
+    <h1 class="header-title">Financisto Backup Editor</h1>
+    <span class="dirty-indicator" id="dirtyIndicator" hidden title="有未儲存的變更">●</span>
+  </div>
+
+  <div class="header-right">
+    <!-- ① 本機直接操作（不需登入 Google） -->
+    <div class="header-group">
+      <button id="btnUploadLocal"
+              class="btn btn-secondary"
+              title="從本機選擇 .backup 檔案載入（不需 Google 登入）">
+        📤 上傳 .backup
+      </button>
+      <button id="btnDownloadLocal"
+              class="btn btn-secondary"
+              hidden disabled
+              title="將目前編輯的備份下載到本機（不需 Google 登入）">
+        💾 下載 .backup
+      </button>
+    </div>
+
+    <!-- 分隔線 -->
+    <div class="header-sep"></div>
+
+    <!-- ② Google Drive 操作 -->
+    <div id="userInfo" class="user-info" hidden>
+      <img id="userAvatar" class="user-avatar" src="" alt="使用者頭像" hidden>
+      <span id="userName"></span>
+      <button id="btnSignOut" class="btn btn-secondary btn-sm">登出</button>
+    </div>
+    <button id="btnSignIn"  class="btn btn-primary">使用 Google 帳號登入</button>
+    <button id="btnImport"  class="btn btn-secondary" hidden>📂 Drive 匯入</button>
+    <button id="btnExport"  class="btn btn-secondary" hidden disabled>☁️ Drive 匯出</button>
+  </div>
+</header>
+
+<!-- ════════════════════════════════════════════════════════════
+     歡迎頁（未匯入時顯示）
+     ════════════════════════════════════════════════════════════ -->
+<div id="welcomeScreen" class="welcome-screen">
+  <div class="welcome-content">
+    <div class="welcome-icon">📊</div>
+    <h2>歡迎使用 Financisto Backup Editor</h2>
+    <p>在瀏覽器中直接編輯 Financisto 的 <code>.backup</code> 備份檔案，<br>無須後端伺服器。</p>
+    <div class="welcome-steps">
+      <span class="step-local">📤 點擊「上傳 .backup」直接從本機載入備份檔案</span>
+      <span class="step-or">—— 或使用 Google Drive ——</span>
+      <span>① 點擊右上角「使用 Google 帳號登入」</span>
+      <span>② 點擊「📂 Drive 匯入」選擇備份檔案</span>
+      <span>③ 在各帳本分頁中瀏覽與編輯交易紀錄</span>
+      <span>④ 點擊「💾 下載 .backup」儲存到本機，或「☁️ Drive 匯出」存回 Drive</span>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     主畫面（匯入後顯示）
+     ════════════════════════════════════════════════════════════ -->
+<div id="mainApp" class="main-app" hidden>
+
+  <!-- 側邊欄：帳本清單 -->
+  <div class="tab-bar-container">
+    <div class="sidebar-hd">
+      <span class="sidebar-hd-label">帳本</span>
+      <button id="btnSortDir" class="btn-sidebar-ctrl" title="切換排序方向">⬆</button>
+      <button id="btnToggleSortNum" class="btn-sidebar-ctrl" title="顯示/隱藏排序數字">#</button>
+    </div>
+    <div id="tabBar" class="tab-bar"></div>
+    <button id="btnAddAccount" title="新增帳本">＋ 新增帳本</button>
+  </div>
+
+  <!-- 帳本面板 -->
+  <div class="account-panel">
+    <div class="account-header">
+      <div class="account-info">
+        <h2 id="accountTitle">—</h2>
+        <span id="accountBalance" class="account-balance">—</span>
+      </div>
+      <button id="btnAddTransaction" class="btn btn-primary">＋ 新增交易</button>
+    </div>
+    <div id="transactionList" class="transaction-list"></div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Modal：檔案選擇器
+     ════════════════════════════════════════════════════════════ -->
+<div id="filePickerModal" class="modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3>選擇備份檔案</h3>
+      <button class="btn-close" data-dismiss="filePickerModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="fileList" class="file-list">
+        <p class="empty-text">載入中...</p>
+      </div>
+      <div class="file-local-import">
+        <p>或從本機匯入 .backup 檔案：</p>
+        <input type="file" id="localFileInput" accept=".backup" class="file-input">
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Modal：新增 / 編輯 交易
+     ════════════════════════════════════════════════════════════ -->
+<div id="transactionModal" class="modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 id="transactionModalTitle">新增交易</h3>
+      <button class="btn-close" data-dismiss="transactionModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="transactionForm" autocomplete="off">
+
+        <!-- 交易類型 -->
+        <div class="form-group">
+          <label>交易類型</label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input type="radio" name="txType" value="expense" checked> 支出
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="txType" value="income"> 收入
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="txType" value="transfer"> 轉帳
+            </label>
+          </div>
+        </div>
+
+        <!-- 日期時間 -->
+        <div class="form-group">
+          <label for="txDate">日期與時間</label>
+          <input type="datetime-local" id="txDate" required>
+        </div>
+
+        <!-- 金額 -->
+        <div class="form-group">
+          <label for="txAmount">金額（正數，方向由交易類型決定）</label>
+          <input type="number" id="txAmount" min="0" step="0.01" required placeholder="0.00">
+        </div>
+
+        <!-- 備註 -->
+        <div class="form-group">
+          <label for="txNote">備註</label>
+          <input type="text" id="txNote" placeholder="（選填）">
+        </div>
+
+        <!-- 分類 -->
+        <div class="form-group">
+          <label for="txCategory">分類</label>
+          <select id="txCategory">
+            <option value="0">（無分類）</option>
+          </select>
+        </div>
+
+        <!-- 收款人 -->
+        <div class="form-group">
+          <label for="txPayee">收款人 / 付款對象</label>
+          <select id="txPayee">
+            <option value="0">（無）</option>
+          </select>
+        </div>
+
+        <!-- 轉帳目標帳本（僅轉帳顯示） -->
+        <div class="form-group" id="transferGroup" hidden>
+          <label for="txToAccount">轉帳目標帳本</label>
+          <select id="txToAccount"></select>
+        </div>
+
+        <!-- 狀態 -->
+        <div class="form-group">
+          <label for="txStatus">狀態</label>
+          <select id="txStatus">
+            <option value="UR">UR — 未對帳（預設）</option>
+            <option value="PN">PN — 待處理</option>
+            <option value="CL">CL — 已結算</option>
+            <option value="RC">RC — 已對帳</option>
+            <option value="RS">RS — 已還原</option>
+          </select>
+        </div>
+
+      </form>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-text" data-dismiss="transactionModal">取消</button>
+      <button id="btnSaveTransaction" class="btn btn-primary" style="background:var(--primary);color:#fff;">儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Modal：新增 / 編輯 帳本
+     ════════════════════════════════════════════════════════════ -->
+<div id="accountModal" class="modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-dialog modal-sm">
+    <div class="modal-header">
+      <h3 id="accountModalTitle">新增帳本</h3>
+      <button class="btn-close" data-dismiss="accountModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="accountForm" autocomplete="off">
+
+        <div class="form-group">
+          <label for="acTitle">帳本名稱</label>
+          <input type="text" id="acTitle" required placeholder="例如：我的錢包">
+        </div>
+
+        <!-- 帳本類型（依 backup-file-editing-guide.md §2.2 AccountType） -->
+        <div class="form-group">
+          <label for="acType">帳本類型</label>
+          <select id="acType">
+            <option value="CASH">現金（CASH）</option>
+            <option value="BANK">銀行帳戶（BANK）</option>
+            <option value="DEBIT_CARD">簽帳卡（DEBIT_CARD）</option>
+            <option value="CREDIT_CARD">信用卡（CREDIT_CARD）</option>
+            <option value="ELECTRONIC">電子支付（ELECTRONIC）</option>
+            <option value="ASSET">資產（ASSET）</option>
+            <option value="LIABILITY">負債（LIABILITY）</option>
+            <option value="OTHER">其他（OTHER）</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="acCurrency">幣別</label>
+          <select id="acCurrency"></select>
+        </div>
+
+        <div class="form-group">
+          <label for="acSortOrder">排序數字（數字越小越前面）</label>
+          <input type="number" id="acSortOrder" min="0" step="1" placeholder="（選填，例如：100）">
+        </div>
+
+      </form>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-text" data-dismiss="accountModal">取消</button>
+      <button id="btnSaveAccount" class="btn btn-primary" style="background:var(--primary);color:#fff;">儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Modal：確認對話框
+     ════════════════════════════════════════════════════════════ -->
+<div id="confirmDialog" class="modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-dialog modal-sm">
+    <div class="modal-header">
+      <h3>確認操作</h3>
+    </div>
+    <div class="modal-body">
+      <p id="confirmMessage" style="white-space:pre-wrap;line-height:1.6;"></p>
+    </div>
+    <div class="modal-footer">
+      <button id="confirmCancel" class="btn btn-text">取消</button>
+      <button id="confirmOk"     class="btn btn-danger">確定</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Loading Overlay
+     ════════════════════════════════════════════════════════════ -->
+<div id="loadingOverlay" class="loading-overlay" hidden>
+  <div class="loading-content">
+    <div class="spinner"></div>
+    <p id="loadingText">載入中...</p>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     Toast 容器
+     ════════════════════════════════════════════════════════════ -->
+<div id="toastContainer" class="toast-container"></div>
+
+<!-- 本機上傳用隱藏 input（Header 按鈕觸發，獨立於 Modal） -->
+<input type="file" id="localUploadInput" accept=".backup" style="display:none" aria-hidden="true">
+
+<!-- ════════════════════════════════════════════════════════════
+     Scripts（順序：lib → parser → drive → ui → app）
+     ════════════════════════════════════════════════════════════ -->
+<script src="js/backup-parser.js"></script>
+<script src="js/google-drive.js"></script>
+<script src="js/ui-tabs.js"></script>
+<script src="js/ui-transaction.js"></script>
+<script src="js/app.js"></script>
+
+</body>
+</html>
