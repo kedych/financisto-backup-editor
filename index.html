@@ -101,7 +101,14 @@
     <div id="transactionList" class="transaction-list"></div>
     <div id="batchEditContainer" class="batch-edit-container" hidden>
       <div id="batchToolbar" class="batch-toolbar">
-        <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增 10 列</button>
+        <span class="batch-add-group">
+          <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增</button>
+          <select id="batchAddCount" class="batch-add-count" title="一次新增的列數">
+            <option value="10" selected>10 列</option>
+            <option value="20">20 列</option>
+            <option value="50">50 列</option>
+          </select>
+        </span>
         <button id="btnBatchDeleteRows" class="btn btn-sm btn-secondary">🗑 刪除選取列</button>
         <button id="btnBatchUndo" class="btn btn-sm btn-secondary" disabled>↩ 復原</button>
         <button id="btnBatchRedo" class="btn btn-sm btn-secondary" disabled>↪ 重做</button>

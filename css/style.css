@@ -422,6 +422,16 @@ body {
 .batch-toolbar .btn-primary { background: var(--primary); color: #fff; }
 .batch-toolbar .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
 .batch-toolbar-spacer { flex: 1; }
+.batch-add-group { display: inline-flex; align-items: center; }
+.batch-add-group .btn { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.batch-add-count {
+  height: 100%; padding: 4px 6px; font-size: .8rem;
+  color: var(--primary); background: var(--surface);
+  border: 1px solid var(--border); border-left: none;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  cursor: pointer;
+}
+.batch-add-count:focus { outline: none; border-color: var(--primary); }
 .batch-stats { color: var(--text-sec); font-size: .8rem; white-space: nowrap; }
 .batch-grid-wrap {
   flex: 1; min-height: 0;

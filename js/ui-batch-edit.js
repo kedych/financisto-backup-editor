@@ -782,8 +782,9 @@ const UIBatchEdit = {
       else if (!ctrl && !event.altKey && event.key.length === 1) { event.preventDefault(); this._openEditor(this.sel.r2, this.sel.c2, event.key); }
     });
     document.getElementById('btnBatchAddRows').addEventListener('click', () => {
+      const count = parseInt(document.getElementById('batchAddCount').value, 10) || 10;
       this._pushUndo();
-      for (let count = 0; count < 10; count++) this.rows.push(this._emptyRow());
+      for (let i = 0; i < count; i++) this.rows.push(this._emptyRow());
       this._renderGrid();
       this._updateToolbar();
     });

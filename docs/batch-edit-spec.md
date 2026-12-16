@@ -239,10 +239,10 @@ UIBatchEdit = {
 ### 2.9 工具列（`#batchToolbar`，位於網格上方）
 
 ```
-[＋新增 10 列] [🗑 刪除選取列] [↩ 復原] [↪ 重做] ｜ 變更：新增 a・修改 b・刪除 c・錯誤 e ｜ [取消] [✔ 套用變更]
+[＋新增][10 列▾] [🗑 刪除選取列] [↩ 復原] [↪ 重做] ｜ 變更：新增 a・修改 b・刪除 c・錯誤 e ｜ [取消] [✔ 套用變更]
 ```
 
-- **＋新增 10 列**：新增區追加 10 列空白列。
+- **＋新增**：新增區追加 N 列空白列，N 由旁邊的下拉選單決定（10 / 20 / 50，預設 10）。
 - **🗑 刪除選取列**：選取範圍涵蓋的列 → 既有列標記 `deleted=true`（顯示刪除線 + 🗑 flag，
   儲存格變唯讀；再按一次同按鈕可取消標記＝toggle）；新增列直接移除。唯讀列跳過。
 - **統計**即時更新；`錯誤 e > 0` 時「套用變更」按鈕 disabled 並顯示 title「請先修正 e 個錯誤」。
@@ -295,7 +295,12 @@ UIBatchEdit = {
 ```html
 <div id="batchEditContainer" class="batch-edit-container" hidden>
   <div id="batchToolbar" class="batch-toolbar">
-    <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增 10 列</button>
+    <span class="batch-add-group">
+      <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增</button>
+      <select id="batchAddCount" class="batch-add-count">
+        <option value="10" selected>10 列</option><option value="20">20 列</option><option value="50">50 列</option>
+      </select>
+    </span>
     <button id="btnBatchDeleteRows" class="btn btn-sm btn-secondary">🗑 刪除選取列</button>
     <button id="btnBatchUndo" class="btn btn-sm btn-secondary" disabled>↩ 復原</button>
     <button id="btnBatchRedo" class="btn btn-sm btn-secondary" disabled>↪ 重做</button>
