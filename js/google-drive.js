@@ -7,6 +7,11 @@ console.log('📄 google-drive.js 已加載');
 
 const GOOGLE_CLIENT_ID = '948223165361-kpkg4fk8a4j4fu1e19110su21auo45nn.apps.googleusercontent.com'; // 在 Google Cloud Console 設定
 const SCOPES = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.profile';
+// Financisto（tw.tib.financisto 分支，tiberiusteng/financisto1-holo）上傳備份時使用的 MIME type，
+// 即 Export.BACKUP_MIME_TYPE。「Restore from Google Drive」的查詢條件是
+//   '<folder>' in parents and trashed = false and mimeType = 'application/x.financisto+gzip'
+// 類型不符的檔案不會出現在清單中。上游 dsolonenko 版用的是 application/x-gzip。
+const BACKUP_MIME_TYPE = 'application/x.financisto+gzip';
 
 const GoogleDrive = {
   accessToken: null,
@@ -163,7 +168,7 @@ const GoogleDrive = {
    */
   async listBackupFiles() {
     const query = encodeURIComponent("name contains '.backup' and trashed=false");
-    const fields = encodeURIComponent('files(id,name,mimeType,size,modifiedTime)');
+    const fields = encodeURIComponent('files(id,name,mimeType,size,modifiedTime,parents)');
     const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=modifiedTime+desc`;
     console.log('🔍 搜索 .backup 檔案，URL:', url);
     const data = await this._fetch(url);
@@ -189,12 +194,24 @@ const GoogleDrive = {
 
   /**
    * 上傳/更新檔案（multipart upload）
+   * @param {string} fileName
+   * @param {Uint8Array|ArrayBuffer} gzipContent
+   * @param {string|null} existingFileId  有值則覆蓋該檔案（PATCH）
+   * @param {string|null} parentFolderId  新建檔案時放入的資料夾 ID；null 則放在根目錄
+   * @param {string|null} existingMimeType 覆蓋時沿用的原 mimeType；null 則用 BACKUP_MIME_TYPE
    */
-  async uploadFile(fileName, gzipContent, existingFileId = null) {
+  async uploadFile(fileName, gzipContent, existingFileId = null, parentFolderId = null, existingMimeType = null) {
+    // Financisto「Restore from Google Drive」只列出 mimeType 為 BACKUP_MIME_TYPE 的檔案。
+    // 覆蓋既有檔案時沿用原本的 mimeType，避免 PATCH 把 Financisto 建立的檔案改成其他類型而從清單消失。
+    const mimeType = (existingFileId && existingMimeType) ? existingMimeType : BACKUP_MIME_TYPE;
     const metadata = {
       name: fileName,
-      mimeType: 'application/octet-stream'
+      mimeType
     };
+    // parents 只能在建立時指定；PATCH 時改資料夾要用 addParents/removeParents，這裡不處理
+    if (!existingFileId && parentFolderId) {
+      metadata.parents = [parentFolderId];
+    }
 
     const boundary = 'financisto_boundary_' + Date.now();
     const delimiter = `\r\n--${boundary}\r\n`;
@@ -205,7 +222,7 @@ const GoogleDrive = {
     const fileBytes = gzipContent instanceof Uint8Array ? gzipContent : new Uint8Array(gzipContent);
 
     // 組裝 multipart body
-    const headerStr = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataStr}${delimiter}Content-Type: application/octet-stream\r\n\r\n`;
+    const headerStr = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataStr}${delimiter}Content-Type: ${mimeType}\r\n\r\n`;
     const headerBytes = new TextEncoder().encode(headerStr);
     const footerBytes = new TextEncoder().encode(closeDelimiter);
 

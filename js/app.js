@@ -15,6 +15,8 @@ const AppState = {
   isDirty:          false,
   selectedFileId:   null,
   selectedFileName: null,
+  selectedFileParentId: null,  // 匯入檔案所在的 Drive 資料夾 ID（另存新檔時沿用）
+  selectedFileMimeType: null,  // 匯入檔案在 Drive 上的 mimeType（覆蓋時沿用，避免被 Financisto 過濾）
   sortDir:          'asc',  // 'asc' | 'desc'：側邊欄帳本排序方向
   showSortNum:      false   // 是否在帳本名稱前顯示 sort_order 數字
 };
@@ -177,7 +179,7 @@ const App = {
     }
     if (UIBatchEdit.active) UIBatchEdit.exit(true);
     GoogleDrive.signOut();
-    Object.assign(AppState, { backupData: null, currentAccountId: null, isDirty: false, selectedFileId: null, selectedFileName: null });
+    Object.assign(AppState, { backupData: null, currentAccountId: null, isDirty: false, selectedFileId: null, selectedFileName: null, selectedFileParentId: null, selectedFileMimeType: null });
     this._refreshUI();
     UI.toast('已登出', 'success');
   },
@@ -217,20 +219,20 @@ const App = {
         <button class="btn btn-sm btn-primary">選擇</button>`;
       item.querySelector('button').addEventListener('click', () => {
         UITransaction.closeModal('filePickerModal');
-        this.importFromDrive(f.id, f.name);
+        this.importFromDrive(f.id, f.name, (f.parents && f.parents[0]) || null, f.mimeType || null);
       });
       list.appendChild(item);
     }
   },
 
-  async importFromDrive(fileId, fileName) {
+  async importFromDrive(fileId, fileName, parentId = null, mimeType = null) {
     if (!(await this._guardBatchLeave())) return;
     UI.loading(`下載 ${fileName}...`);
     try {
       const buf = await GoogleDrive.downloadFile(fileId);
       UI.loading('解析備份中...');
       const data = await BackupParser.parse(buf);
-      this._loadData(data, fileId, fileName);
+      this._loadData(data, fileId, fileName, parentId, mimeType);
       UI.toast(`✅ 已載入 ${fileName}`, 'success');
     } catch (e) {
       UI.toast('匯入失敗：' + e.message, 'error');
@@ -255,11 +257,13 @@ const App = {
     }
   },
 
-  _loadData(data, fileId, fileName) {
+  _loadData(data, fileId, fileName, parentId = null, mimeType = null) {
     if (UIBatchEdit.active) UIBatchEdit.exit(true);
     AppState.backupData     = data;
     AppState.selectedFileId  = fileId;
     AppState.selectedFileName = fileName;
+    AppState.selectedFileParentId = parentId;
+    AppState.selectedFileMimeType = mimeType;
     AppState.isDirty         = false;
 
     // 確保必要的表格陣列存在
@@ -300,9 +304,11 @@ const App = {
     // 決定覆蓋或新建
     let fileId   = AppState.selectedFileId;
     let fileName = AppState.selectedFileName || 'financisto_edited.backup';
+    const parentId = AppState.selectedFileParentId;  // 另存新檔時放回原資料夾
+    const mimeType = AppState.selectedFileMimeType;  // 覆蓋時沿用原 mimeType
 
     if (fileId) {
-      const overwrite = await this._confirm(`是否覆蓋原檔案「${fileName}」？\n（選「取消」將另存新檔）`);
+      const overwrite = await this._confirm(`是否覆蓋原檔案「${fileName}」？\n（選「取消」將另存新檔至同一資料夾）`);
       if (!overwrite) {
         fileId   = null;
         fileName = fileName.replace(/\.backup$/, '') + '_edited.backup';
@@ -313,7 +319,7 @@ const App = {
     try {
       const { compressed } = BackupSerializer.serialize(AppState.backupData);
       UI.loading('上傳至 Google Drive...');
-      await GoogleDrive.uploadFile(fileName, compressed, fileId);
+      await GoogleDrive.uploadFile(fileName, compressed, fileId, parentId, mimeType);
       AppState.isDirty = false;
       this._updateDirty();
       UI.toast(`✅ 已上傳：${fileName}`, 'success');
