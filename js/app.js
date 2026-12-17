@@ -18,7 +18,42 @@ const AppState = {
   selectedFileParentId: null,  // 匯入檔案所在的 Drive 資料夾 ID（另存新檔時沿用）
   selectedFileMimeType: null,  // 匯入檔案在 Drive 上的 mimeType（覆蓋時沿用，避免被 Financisto 過濾）
   sortDir:          'asc',  // 'asc' | 'desc'：側邊欄帳本排序方向
-  showSortNum:      false   // 是否在帳本名稱前顯示 sort_order 數字
+  showSortNum:      false,  // 是否在帳本名稱前顯示 sort_order 數字
+  hideZero:         false,  // 側邊欄隱藏餘額為 0 的帳本
+  accountQuery:     '',     // 側邊欄搜尋字
+  collapsedGroups:  new Set(),
+  txFilters:        { query: '', period: 'all', kind: 'all' },
+  baseline:         null    // 載入時的交易快照（_id → JSON），用於計算未匯出的變更
+};
+
+// 偏好設定（存在瀏覽器）
+const Prefs = {
+  KEY: 'fbe.prefs',
+  load() {
+    try {
+      const p = JSON.parse(localStorage.getItem(this.KEY) || '{}');
+      if (p.sortDir) AppState.sortDir = p.sortDir;
+      AppState.showSortNum = !!p.showSortNum;
+      AppState.hideZero = !!p.hideZero;
+      AppState.collapsedGroups = new Set(p.collapsedGroups || []);
+    } catch (_) { /* ignore */ }
+  },
+  save() {
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify({
+        sortDir: AppState.sortDir, showSortNum: AppState.showSortNum,
+        hideZero: AppState.hideZero, collapsedGroups: [...AppState.collapsedGroups]
+      }));
+    } catch (_) { /* ignore */ }
+  },
+  recent() {
+    try { return JSON.parse(localStorage.getItem('fbe.recent') || '[]'); } catch (_) { return []; }
+  },
+  addRecent(entry) {
+    const list = this.recent().filter(item => item.id !== entry.id);
+    list.unshift({ ...entry, at: Date.now() });
+    try { localStorage.setItem('fbe.recent', JSON.stringify(list.slice(0, 5))); } catch (_) { /* ignore */ }
+  }
 };
 
 // ── 主應用程式物件 ─────────────────────────────────────────────────────────────
@@ -45,38 +80,109 @@ const App = {
   // ── 事件綁定 ───────────────────────────────────────────────────────────────
 
   _bindEvents() {
-    // 登入 / 登出
-    document.getElementById('btnSignIn').addEventListener('click',  () => this.signIn());
-    document.getElementById('btnSignOut').addEventListener('click', () => this.signOut());
+    Prefs.load();
+    const $ = id => document.getElementById(id);
 
-    // 匯入 / 匯出
-    document.getElementById('btnImport').addEventListener('click', () => this.showFilePicker());
-    document.getElementById('btnExport').addEventListener('click', () => this.exportToGoogleDrive());
+    // 登入 / 登出
+    $('btnSignIn').addEventListener('click', () => this.signIn());
+    $('btnSignOut').addEventListener('click', () => { this._closeMenus(); this.signOut(); });
+
+    // 下拉選單（開啟其他備份 / 匯出 / 帳號）
+    this._bindMenu('btnOpenMenu', 'openMenu');
+    this._bindMenu('btnExportMenu', 'exportMenu');
+    this._bindMenu('btnUserMenu', 'userMenu');
+    document.querySelectorAll('[data-open]').forEach(btn => btn.addEventListener('click', () => {
+      this._closeMenus();
+      if (btn.dataset.open === 'drive') this.openFromDrive();
+      else $('localUploadInput').click();
+    }));
+    document.addEventListener('mousedown', e => { if (!e.target.closest('.menu-wrap')) this._closeMenus(); });
+
+    // 匯出
+    $('btnExportPrimary').addEventListener('click', () => {
+      if (GoogleDrive.isSignedIn()) this.exportToGoogleDrive(); else this.downloadLocalFile();
+    });
+    $('btnExport').addEventListener('click', () => { this._closeMenus(); this.exportToGoogleDrive(); });
+    $('btnDownloadLocal').addEventListener('click', () => { this._closeMenus(); this.downloadLocalFile(); });
+
+    // 開始頁
+    $('btnWelcomeDrive').addEventListener('click', () => this.openFromDrive());
+    $('btnWelcomeLocal').addEventListener('click', () => $('localUploadInput').click());
+    this._bindDragDrop();
 
     // 新增帳本
-    document.getElementById('btnAddAccount').addEventListener('click', () => {
+    $('btnAddAccount').addEventListener('click', () => {
       UITransaction.openAccountModal(null, this._currencies());
     });
 
-    // 側邊欄：切換排序方向
-    document.getElementById('btnSortDir').addEventListener('click', () => {
+    // 側邊欄：搜尋 / 隱藏餘額 0 / 排序 / 排序數字
+    $('accountSearch').addEventListener('input', e => {
+      AppState.accountQuery = e.target.value;
+      this._renderTabBar();
+    });
+    $('accountSearch').addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        const first = document.querySelector('#tabBar .tab');
+        if (first) this.switchAccount(first.dataset.accountId);
+      } else if (e.key === 'Escape') {
+        e.target.value = ''; AppState.accountQuery = ''; this._renderTabBar();
+      }
+    });
+    $('chipHideZero').addEventListener('click', () => {
+      AppState.hideZero = !AppState.hideZero;
+      Prefs.save();
+      this._updateSidebarControls();
+      this._renderTabBar();
+    });
+    $('btnSortDir').addEventListener('click', () => {
       AppState.sortDir = AppState.sortDir === 'asc' ? 'desc' : 'asc';
+      Prefs.save();
       this._updateSidebarControls();
       this._renderTabBar();
     });
-
-    // 側邊欄：顯示/隱藏排序數字
-    document.getElementById('btnToggleSortNum').addEventListener('click', () => {
+    $('btnToggleSortNum').addEventListener('click', () => {
       AppState.showSortNum = !AppState.showSortNum;
+      Prefs.save();
       this._updateSidebarControls();
       this._renderTabBar();
     });
 
-    // 新增交易
-    document.getElementById('btnAddTransaction').addEventListener('click', () => {
-      this.openAddTransactionModal();
+    // 交易篩選
+    let searchTimer = null;
+    $('txSearch').addEventListener('input', e => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { AppState.txFilters.query = e.target.value; this._renderTransactions(); }, 150);
     });
-    document.getElementById('btnBatchEdit').addEventListener('click', () => this.toggleBatchEdit());
+    $('txSearch').addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.target.value = ''; AppState.txFilters.query = ''; this._renderTransactions(); }
+    });
+    $('txPeriod').addEventListener('change', e => { AppState.txFilters.period = e.target.value; this._renderTransactions(); });
+    $('txKind').addEventListener('change', e => { AppState.txFilters.kind = e.target.value; this._renderTransactions(); });
+
+    // 新增交易 / 檢視模式
+    $('btnAddTransaction').addEventListener('click', () => this.openAddTransactionModal());
+    $('btnBatchEdit').addEventListener('click', () => { if (!UIBatchEdit.active) this.toggleBatchEdit(); });
+    $('btnModeBrowse').addEventListener('click', () => { if (UIBatchEdit.active) this.toggleBatchEdit(); });
+
+    // 刪除交易（面板內）
+    $('btnDeleteTransaction').addEventListener('click', async () => {
+      const id = UITransaction.editingId;
+      if (!id) return;
+      const deleted = await this.deleteTransaction(id);
+      if (deleted) UITransaction.closeModal('transactionModal');
+    });
+
+    // 快捷鍵：Ctrl+K 搜尋帳本、Esc 關閉面板
+    document.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && AppState.backupData) {
+        e.preventDefault();
+        $('accountSearch').focus();
+        $('accountSearch').select();
+      } else if (e.key === 'Escape' && !$('transactionModal').hidden && !document.querySelector('.modal:not([hidden])')) {
+        if (e.target.closest && e.target.closest('#batchGridWrap')) return;
+        UITransaction.closeModal('transactionModal');
+      }
+    });
 
     // 儲存交易
     document.getElementById('btnSaveTransaction').addEventListener('click', () => {
@@ -97,11 +203,6 @@ const App = {
     });
 
     // ── 本機檔案操作 ──────────────────────────────────────────
-    // Header「📤 上傳 .backup」按鈕 → 觸發隱藏 input
-    document.getElementById('btnUploadLocal').addEventListener('click', () => {
-      document.getElementById('localUploadInput').click();
-    });
-
     // 隱藏 input change（Header 上傳按鈕觸發）
     document.getElementById('localUploadInput').addEventListener('change', async e => {
       const file = e.target.files[0];
@@ -109,17 +210,6 @@ const App = {
         await this.importLocalFile(file);
         e.target.value = ''; // 重置，讓相同檔案可再次選取
       }
-    });
-
-    // Header「💾 下載 .backup」按鈕
-    document.getElementById('btnDownloadLocal').addEventListener('click', () => {
-      this.downloadLocalFile();
-    });
-
-    // filePickerModal 內的本機選擇（保留既有功能）
-    document.getElementById('localFileInput').addEventListener('change', async e => {
-      const file = e.target.files[0];
-      if (file) await this.importLocalFile(file);
     });
 
     // Modal 關閉按鈕（data-dismiss）
@@ -139,10 +229,12 @@ const App = {
     document.getElementById('confirmCancel').addEventListener('click', () => {
       UITransaction.closeModal('confirmDialog');
       if (this._confirmResolve) this._confirmResolve(false);
+      this._confirmResolve = null;
     });
     document.getElementById('confirmOk').addEventListener('click', () => {
       UITransaction.closeModal('confirmDialog');
       if (this._confirmResolve) this._confirmResolve(true);
+      this._confirmResolve = null;
     });
 
     // 防止離開頁面時遺失未儲存變更
@@ -152,6 +244,106 @@ const App = {
         e.returnValue = '';
       }
     });
+  },
+
+  _bindMenu(buttonId, menuId) {
+    const button = document.getElementById(buttonId);
+    const menu = document.getElementById(menuId);
+    button.addEventListener('click', e => {
+      e.stopPropagation();
+      const open = menu.hidden;
+      this._closeMenus();
+      if (open) {
+        menu.hidden = false;
+        button.setAttribute('aria-expanded', 'true');
+        menu.querySelector('.menu-item:not(:disabled)')?.focus();
+      }
+    });
+    menu.addEventListener('keydown', e => {
+      const items = [...menu.querySelectorAll('.menu-item:not(:disabled):not([hidden])')];
+      const index = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { this._closeMenus(); button.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(index + 1) % items.length]?.focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(index - 1 + items.length) % items.length]?.focus(); }
+    });
+  },
+
+  _closeMenus() {
+    document.querySelectorAll('.header-actions .menu').forEach(menu => { menu.hidden = true; });
+    document.querySelectorAll('[aria-haspopup="menu"]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+  },
+
+  _bindDragDrop() {
+    let depth = 0;
+    const hasFile = e => [...(e.dataTransfer?.types || [])].includes('Files');
+    window.addEventListener('dragenter', e => {
+      if (!hasFile(e)) return;
+      e.preventDefault();
+      depth++;
+      document.body.classList.add('is-dragging');
+    });
+    window.addEventListener('dragover', e => { if (hasFile(e)) e.preventDefault(); });
+    window.addEventListener('dragleave', e => {
+      if (!hasFile(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) document.body.classList.remove('is-dragging');
+    });
+    window.addEventListener('drop', async e => {
+      if (!hasFile(e)) return;
+      e.preventDefault();
+      depth = 0;
+      document.body.classList.remove('is-dragging');
+      const file = e.dataTransfer.files[0];
+      if (!file) return;
+      if (!/\.backup$/i.test(file.name)) { UI.toast('請拖曳 Financisto 的 .backup 檔案', 'error'); return; }
+      await this.importLocalFile(file);
+    });
+  },
+
+  /** 從 Google Drive 開啟：未登入時先登入 */
+  async openFromDrive() {
+    if (!GoogleDrive.isSignedIn()) {
+      await this.signIn();
+      if (!GoogleDrive.isSignedIn()) return;
+    }
+    this.showFilePicker();
+  },
+
+  _renderRecent() {
+    const wrap = document.getElementById('recentFiles');
+    const list = document.getElementById('recentList');
+    const items = Prefs.recent();
+    wrap.hidden = items.length === 0;
+    list.innerHTML = '';
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.className = 'recent-item';
+      button.innerHTML = `${Icons.svg('file')}<span class="recent-name">${this._esc(item.name)}</span><span class="recent-meta">${this._ago(item.at)}</span>`;
+      button.addEventListener('click', async () => {
+        if (!GoogleDrive.isSignedIn()) {
+          await this.signIn();
+          if (!GoogleDrive.isSignedIn()) return;
+        }
+        this.importFromDrive(item.id, item.name, item.parentId || null, item.mimeType || null);
+      });
+      list.appendChild(button);
+    }
+  },
+
+  _ago(ms) {
+    const min = Math.round((Date.now() - ms) / 60000);
+    if (min < 1) return '剛剛';
+    if (min < 60) return `${min} 分鐘前`;
+    const hr = Math.round(min / 60);
+    if (hr < 24) return `${hr} 小時前`;
+    return `${Math.round(hr / 24)} 天前`;
+  },
+
+  toggleGroup(key) {
+    if (AppState.collapsedGroups.has(key)) AppState.collapsedGroups.delete(key);
+    else AppState.collapsedGroups.add(key);
+    Prefs.save();
+    this._renderTabBar();
   },
 
   // ── Google 帳號 ────────────────────────────────────────────────────────────
@@ -173,9 +365,9 @@ const App = {
     }
   },
 
-  signOut() {
+  async signOut() {
     if (AppState.isDirty) {
-      if (!confirm('有未儲存的變更，確定要登出嗎？')) return;
+      if (!(await this._confirm('有未匯出的變更，登出會一併關閉目前的備份，確定要登出嗎？', { okText: '登出' }))) return;
     }
     if (UIBatchEdit.active) UIBatchEdit.exit(true);
     GoogleDrive.signOut();
@@ -206,18 +398,20 @@ const App = {
       return;
     }
     list.innerHTML = '';
-    for (const f of files) {
+    const sorted = [...files].sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')));
+    for (const f of sorted) {
       const size = f.size ? (parseInt(f.size) / 1024).toFixed(1) + ' KB' : '';
-      const date = f.modifiedTime ? new Date(f.modifiedTime).toLocaleDateString('zh-TW') : '';
-      const item = document.createElement('div');
+      const date = f.modifiedTime ? new Date(f.modifiedTime).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      const item = document.createElement('button');
       item.className = 'file-item';
       item.innerHTML = `
-        <div class="file-info">
-          <span class="file-name">📁 ${this._esc(f.name)}</span>
-          <span class="file-meta">${size}${size && date ? ' · ' : ''}${date}</span>
-        </div>
-        <button class="btn btn-sm btn-primary">選擇</button>`;
-      item.querySelector('button').addEventListener('click', () => {
+        ${Icons.svg('file', 18)}
+        <span class="file-info">
+          <span class="file-name">${this._esc(f.name)}</span>
+          <span class="file-meta">${date}${size && date ? ' · ' : ''}${size}</span>
+        </span>
+        <span class="btn btn-sm btn-outline">開啟</span>`;
+      item.addEventListener('click', () => {
         UITransaction.closeModal('filePickerModal');
         this.importFromDrive(f.id, f.name, (f.parents && f.parents[0]) || null, f.mimeType || null);
       });
@@ -225,7 +419,13 @@ const App = {
     }
   },
 
+  async _guardDirtyOpen() {
+    if (!AppState.isDirty) return true;
+    return this._confirm('目前的備份有未匯出的變更，開啟其他檔案會捨棄這些變更。', { title: '捨棄變更？', okText: '捨棄並開啟', danger: true });
+  },
+
   async importFromDrive(fileId, fileName, parentId = null, mimeType = null) {
+    if (!(await this._guardDirtyOpen())) return;
     if (!(await this._guardBatchLeave())) return;
     UI.loading(`下載 ${fileName}...`);
     try {
@@ -233,7 +433,8 @@ const App = {
       UI.loading('解析備份中...');
       const data = await BackupParser.parse(buf);
       this._loadData(data, fileId, fileName, parentId, mimeType);
-      UI.toast(`✅ 已載入 ${fileName}`, 'success');
+      Prefs.addRecent({ id: fileId, name: fileName, parentId, mimeType });
+      UI.toast(`已開啟 ${fileName}`, 'success');
     } catch (e) {
       UI.toast('匯入失敗：' + e.message, 'error');
     } finally {
@@ -242,6 +443,7 @@ const App = {
   },
 
   async importLocalFile(file) {
+    if (!(await this._guardDirtyOpen())) return;
     if (!(await this._guardBatchLeave())) return;
     UITransaction.closeModal('filePickerModal');
     UI.loading(`解析 ${file.name}...`);
@@ -249,7 +451,7 @@ const App = {
       const buf  = await file.arrayBuffer();
       const data = await BackupParser.parse(buf);
       this._loadData(data, null, file.name);
-      UI.toast(`✅ 已載入 ${file.name}`, 'success');
+      UI.toast(`已開啟 ${file.name}`, 'success');
     } catch (e) {
       UI.toast('解析失敗：' + e.message, 'error');
     } finally {
@@ -265,11 +467,14 @@ const App = {
     AppState.selectedFileParentId = parentId;
     AppState.selectedFileMimeType = mimeType;
     AppState.isDirty         = false;
+    AppState.txFilters       = { query: '', period: 'all', kind: 'all' };
+    UITransaction.closeModal('transactionModal');
 
     // 確保必要的表格陣列存在
     for (const t of ['account','currency','transactions','category','payee','project']) {
       if (!data.tables[t]) data.tables[t] = [];
     }
+    this._takeBaseline();
 
     // 切換到排序後的第一個帳本
     const accounts = data.tables.account || [];
@@ -289,14 +494,7 @@ const App = {
     if (!AppState.backupData) return;
     if (!(await this._guardBatchExport())) return;
 
-    // 驗證
-    const warns = validateBackupData(AppState.backupData);
-    if (warns.length > 0) {
-      const proceed = await this._confirm(
-        `匯出前發現以下潛在問題：\n\n• ${warns.join('\n• ')}\n\n是否仍要繼續匯出？`
-      );
-      if (!proceed) return;
-    }
+    if (!(await this._confirmExport('匯出到 Google Drive'))) return;
 
     // 匯出前更新 account.total_amount（§3.5：還原後會自動重算，但先寫入正確值）
     this._recalcAllBalances();
@@ -308,7 +506,9 @@ const App = {
     const mimeType = AppState.selectedFileMimeType;  // 覆蓋時沿用原 mimeType
 
     if (fileId) {
-      const overwrite = await this._confirm(`是否覆蓋原檔案「${fileName}」？\n（選「取消」將另存新檔至同一資料夾）`);
+      const overwrite = await this._confirm(
+        `要覆蓋 Drive 上的原檔案「${fileName}」，還是另存一份新檔到同一個資料夾？`,
+        { title: '儲存方式', okText: '覆蓋原檔', cancelText: '另存新檔' });
       if (!overwrite) {
         fileId   = null;
         fileName = fileName.replace(/\.backup$/, '') + '_edited.backup';
@@ -321,8 +521,9 @@ const App = {
       UI.loading('上傳至 Google Drive...');
       await GoogleDrive.uploadFile(fileName, compressed, fileId, parentId, mimeType);
       AppState.isDirty = false;
+      this._takeBaseline();
       this._updateDirty();
-      UI.toast(`✅ 已上傳：${fileName}`, 'success');
+      UI.toast(`已上傳到 Google Drive：${fileName}`, 'success');
     } catch (e) {
       UI.toast('匯出失敗：' + e.message, 'error');
     } finally {
@@ -340,14 +541,7 @@ const App = {
     if (!AppState.backupData) return;
     if (!(await this._guardBatchExport())) return;
 
-    // 資料驗證（非阻擋性警告）
-    const warns = validateBackupData(AppState.backupData);
-    if (warns.length > 0) {
-      const proceed = await this._confirm(
-        `下載前發現以下潛在問題：\n\n• ${warns.join('\n• ')}\n\n是否仍要繼續下載？`
-      );
-      if (!proceed) return;
-    }
+    if (!(await this._confirmExport('下載 .backup'))) return;
 
     // 更新帳本餘額
     this._recalcAllBalances();
@@ -374,8 +568,9 @@ const App = {
       setTimeout(() => URL.revokeObjectURL(url), 1500);
 
       AppState.isDirty = false;
+      this._takeBaseline();
       this._updateDirty();
-      UI.toast(`✅ 已下載：${fileName}`, 'success');
+      UI.toast(`已下載：${fileName}`, 'success');
     } catch (e) {
       UI.hideLoading();
       UI.toast('下載失敗：' + e.message, 'error');
@@ -385,7 +580,9 @@ const App = {
   // ── 帳本切換 ──────────────────────────────────────────────────────────────
 
   async switchAccount(accountId) {
+    if (accountId === AppState.currentAccountId && !UIBatchEdit.active) return;
     if (!(await this._guardBatchLeave())) return;
+    UITransaction.closeModal('transactionModal');
     AppState.currentAccountId = accountId;
     this._renderTabBar();
     this._renderAccountPanel();
@@ -398,11 +595,24 @@ const App = {
     } else {
       UIBatchEdit.enter(AppState.currentAccountId);
     }
+    this._applyModeUI();
+    if (!UIBatchEdit.active) this._renderAccountPanel();
+  },
+
+  /** 依是否在表格編輯模式切換畫面元素 */
+  _applyModeUI() {
     const active = UIBatchEdit.active;
+    if (active) UITransaction.closeModal('transactionModal');
     document.getElementById('transactionList').hidden = active;
     document.getElementById('batchEditContainer').hidden = !active;
     document.getElementById('btnAddTransaction').hidden = active;
-    document.getElementById('btnBatchEdit').textContent = active ? '✕ 離開批次編輯' : '⚏ 批次編輯';
+    document.getElementById('filterGroup').hidden = active;
+    const grid = document.getElementById('btnBatchEdit');
+    const browse = document.getElementById('btnModeBrowse');
+    grid.classList.toggle('is-active', active);
+    browse.classList.toggle('is-active', !active);
+    grid.setAttribute('aria-pressed', String(active));
+    browse.setAttribute('aria-pressed', String(!active));
   },
 
   async _guardBatchLeave() {
@@ -412,10 +622,7 @@ const App = {
       if (!ok) return false;
     }
     await UIBatchEdit.exit(true);
-    document.getElementById('transactionList').hidden = false;
-    document.getElementById('batchEditContainer').hidden = true;
-    document.getElementById('btnAddTransaction').hidden = false;
-    document.getElementById('btnBatchEdit').textContent = '⚏ 批次編輯';
+    this._applyModeUI();
     return true;
   },
 
@@ -556,6 +763,7 @@ const App = {
       data.tables.category     || [],
       data.tables.payee        || []
     );
+    setTimeout(() => document.getElementById('txAmount').focus(), 50);
   },
 
   editTransaction(txId) {
@@ -618,8 +826,8 @@ const App = {
    * 若為分拆父交易，一併刪除所有 parent_id 指向此 _id 的子交易
    */
   async deleteTransaction(txId) {
-    const ok = await this._confirm('確定刪除此筆交易？');
-    if (!ok) return;
+    const ok = await this._confirm('確定刪除此筆交易？\n（匯出前都還可以重新開啟原檔取消）', { title: '刪除交易', okText: '刪除', danger: true });
+    if (!ok) return false;
 
     const data = AppState.backupData;
     if (!data) return;
@@ -631,6 +839,7 @@ const App = {
     this._renderTabBar();
     this._renderAccountPanel();
     UI.toast('交易已刪除', 'success');
+    return true;
   },
 
   // ── 渲染 ───────────────────────────────────────────────────────────────────
@@ -642,33 +851,30 @@ const App = {
     
     console.log(`  signedIn: ${signedIn}, hasData: ${hasData}`);
 
-    // 確保隱藏 loading overlay（用 style 而非 hidden 屬性）
-    const loadingOverlay = document.getElementById('loadingOverlay');
-    if (loadingOverlay) {
-      loadingOverlay.style.display = 'none';
-      console.log('  ✓ Loading overlay 已隱藏');
-    }
+    document.getElementById('loadingOverlay').hidden = true;
 
-    // ── 本機操作按鈕 ──
-    // 上傳：永遠顯示（HTML 預設 visible，無需另行設定）
-    // 下載：有資料才顯示
-    document.getElementById('btnDownloadLocal').hidden   = !hasData;
-    document.getElementById('btnDownloadLocal').disabled = !hasData;
-
-    // ── Google Drive 按鈕 ──
-    document.getElementById('btnSignIn').hidden   = signedIn;
-    document.getElementById('btnImport').hidden   = !signedIn;
-    document.getElementById('btnExport').hidden   = !signedIn;
-    document.getElementById('btnExport').disabled = !hasData;
+    // ── 頂部列 ──
+    document.getElementById('openMenuWrap').hidden = !hasData;
+    document.getElementById('exportWrap').hidden = !hasData;
+    document.getElementById('btnExportPrimary').textContent = signedIn ? '匯出到 Google Drive' : '下載 .backup';
+    document.getElementById('btnExport').disabled = !signedIn;
+    document.getElementById('btnExport').title = signedIn ? '' : '請先以 Google 帳號登入';
+    document.getElementById('btnSignIn').hidden = signedIn;
+    const meta = document.getElementById('fileMeta');
+    meta.hidden = !hasData;
+    meta.textContent = hasData ? `${AppState.selectedFileName || ''} · ${AppState.selectedFileId ? '來自 Google Drive' : '來自這台電腦'}` : '';
 
     // 使用者資訊
     const uiEl = document.getElementById('userInfo');
     if (signedIn && GoogleDrive.userInfo) {
       uiEl.hidden = false;
-      document.getElementById('userName').textContent = GoogleDrive.userInfo.name || '使用者';
+      const name = GoogleDrive.userInfo.name || '使用者';
+      document.getElementById('userName').textContent = name;
+      document.getElementById('userInitial').textContent = name.trim().charAt(0).toUpperCase();
       const avatar = document.getElementById('userAvatar');
       avatar.src    = GoogleDrive.userInfo.picture || '';
       avatar.hidden = !GoogleDrive.userInfo.picture;
+      document.getElementById('userInitial').hidden = !!GoogleDrive.userInfo.picture;
     } else {
       uiEl.hidden = true;
     }
@@ -683,6 +889,8 @@ const App = {
       this._updateSidebarControls();
       this._renderTabBar();
       this._renderAccountPanel();
+    } else {
+      this._renderRecent();
     }
 
     this._updateDirty();
@@ -698,24 +906,19 @@ const App = {
       data.tables.transactions || [],
       data.tables.currency     || [],
       AppState.sortDir,
-      AppState.showSortNum
+      AppState.showSortNum,
+      { query: AppState.accountQuery, hideZero: AppState.hideZero, collapsed: AppState.collapsedGroups }
     );
   },
 
   /** 同步側邊欄控制按鈕的外觀與文字 */
   _updateSidebarControls() {
     const btnSort = document.getElementById('btnSortDir');
-    if (btnSort) {
-      btnSort.textContent = AppState.sortDir === 'asc' ? '⬆ 小→大' : '⬇ 大→小';
-      btnSort.title = AppState.sortDir === 'asc'
-        ? '目前：由小到大排序，點擊切換為由大到小'
-        : '目前：由大到小排序，點擊切換為由小到大';
-    }
+    btnSort.textContent = AppState.sortDir === 'asc' ? '排序：小→大' : '排序：大→小';
     const btnNum = document.getElementById('btnToggleSortNum');
-    if (btnNum) {
-      btnNum.classList.toggle('active', AppState.showSortNum);
-      btnNum.title = AppState.showSortNum ? '點擊隱藏排序數字' : '點擊顯示排序數字';
-    }
+    btnNum.setAttribute('aria-pressed', String(AppState.showSortNum));
+    btnNum.title = AppState.showSortNum ? '隱藏排序數字' : '顯示排序數字';
+    document.getElementById('chipHideZero').setAttribute('aria-pressed', String(AppState.hideZero));
   },
 
   _renderAccountPanel() {
@@ -731,12 +934,37 @@ const App = {
     const currency = (data.tables.currency  || []).find(c => c._id === (account ? account.currency_id : null));
     const balance  = calculateAccountBalance(AppState.currentAccountId, txs);
 
-    UITabs.renderAccountHeader(account, balance, currency);
+    UITabs.renderAccountHeader(account, balance, currency, UITransaction.monthStats(AppState.currentAccountId, txs));
+    this._syncFilterControls();
+    this._renderTransactions();
+  },
+
+  _syncFilterControls() {
+    const f = AppState.txFilters;
+    const search = document.getElementById('txSearch');
+    if (search.value !== f.query) search.value = f.query;
+    const period = document.getElementById('txPeriod');
+    const kind = document.getElementById('txKind');
+    period.value = f.period;
+    kind.value = f.kind;
+    period.classList.toggle('is-set', f.period !== 'all');
+    kind.classList.toggle('is-set', f.kind !== 'all');
+  },
+
+  _renderTransactions() {
+    const data = AppState.backupData;
+    if (!data || !AppState.currentAccountId || UIBatchEdit.active) return;
+    const account  = (data.tables.account || []).find(a => a._id === AppState.currentAccountId);
+    const currency = (data.tables.currency || []).find(c => c._id === (account ? account.currency_id : null));
+    this._syncFilterControls();
     UITransaction.renderTransactionList(
       AppState.currentAccountId,
-      txs,
+      data.tables.transactions || [],
       data.tables.category || [],
-      data.tables.account  || []
+      data.tables.account  || [],
+      data.tables.payee    || [],
+      currency,
+      AppState.txFilters
     );
   },
 
@@ -754,12 +982,71 @@ const App = {
 
   // ── 確認對話框 ─────────────────────────────────────────────────────────────
 
-  _confirm(message) {
+  /**
+   * 確認對話框
+   * @param {string} message
+   * @param {Object} opts - { title, okText, cancelText, danger }
+   */
+  _confirm(message, opts = {}) {
+    if (this._confirmResolve) this._confirmResolve(false);
     return new Promise(resolve => {
       this._confirmResolve = resolve;
+      document.getElementById('confirmTitle').textContent = opts.title || '確認';
       document.getElementById('confirmMessage').textContent = message;
+      const ok = document.getElementById('confirmOk');
+      ok.textContent = opts.okText || '確定';
+      ok.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary');
+      document.getElementById('confirmCancel').textContent = opts.cancelText || '取消';
       UITransaction._showModal('confirmDialog');
+      setTimeout(() => ok.focus(), 30);
     });
+  },
+
+  // ── 變更追蹤（相對於開啟時的檔案） ──────────────────────────────────────
+
+  _takeBaseline() {
+    const data = AppState.backupData;
+    if (!data) { AppState.baseline = null; return; }
+    AppState.baseline = {
+      tx: new Map((data.tables.transactions || []).map(tx => [tx._id, JSON.stringify(tx)])),
+      accounts: JSON.stringify((data.tables.account || []).map(a => [a._id, a.title, a.type, a.currency_id, a.sort_order, a.is_active])),
+      payees: (data.tables.payee || []).length
+    };
+  },
+
+  /** 與開啟時相比的交易變更數 */
+  _changeSummary() {
+    const data = AppState.backupData;
+    const base = AppState.baseline;
+    if (!data || !base) return { adds: 0, mods: 0, dels: 0, accounts: false, payees: 0, total: 0 };
+    let adds = 0, mods = 0;
+    const seen = new Set();
+    for (const tx of data.tables.transactions || []) {
+      seen.add(tx._id);
+      const before = base.tx.get(tx._id);
+      if (before === undefined) adds++;
+      else if (before !== JSON.stringify(tx)) mods++;
+    }
+    let dels = 0;
+    for (const id of base.tx.keys()) if (!seen.has(id)) dels++;
+    const accounts = base.accounts !== JSON.stringify((data.tables.account || []).map(a => [a._id, a.title, a.type, a.currency_id, a.sort_order, a.is_active]));
+    const payees = Math.max(0, (data.tables.payee || []).length - base.payees);
+    return { adds, mods, dels, accounts, payees, total: adds + mods + dels + (accounts ? 1 : 0) + payees };
+  },
+
+  /** 匯出前摘要 + 資料檢查 */
+  async _confirmExport(actionLabel) {
+    const sum = this._changeSummary();
+    const warns = validateBackupData(AppState.backupData);
+    const lines = [];
+    if (sum.total === 0) lines.push('與開啟時相比沒有任何變更。');
+    else {
+      lines.push(`交易：新增 ${sum.adds} 筆、修改 ${sum.mods} 筆、刪除 ${sum.dels} 筆`);
+      if (sum.payees) lines.push(`新收款人：${sum.payees} 位`);
+      if (sum.accounts) lines.push('帳本設定有變更');
+    }
+    if (warns.length) lines.push('', '資料檢查發現：', ...warns.map(w => '• ' + w));
+    return this._confirm(lines.join('\n'), { title: '匯出前確認', okText: actionLabel });
   },
 
   // ── 工具 ───────────────────────────────────────────────────────────────────
@@ -776,6 +1063,10 @@ const App = {
   _updateDirty() {
     const dirty = AppState.isDirty;
     document.getElementById('dirtyIndicator').hidden = !dirty;
+    if (dirty) {
+      const n = this._changeSummary().total;
+      document.getElementById('dirtyText').textContent = n > 0 ? `${n} 項未匯出的變更` : '有未匯出的變更';
+    }
     document.title = (dirty ? '• ' : '') + 'Financisto Backup Editor';
   },
 

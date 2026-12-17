@@ -4,234 +4,261 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Financisto Backup Editor</title>
-  <link rel="stylesheet" href="css/style.css">
+  <!-- ?v= 為快取版本號：每次更新 css/js 時一併調整，避免瀏覽器沿用舊檔 -->
+  <link rel="stylesheet" href="css/style.css?v=20261217">
   <!-- pako：瀏覽器端 GZip 解壓縮/壓縮 -->
   <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 </head>
 <body>
 
 <!-- ════════════════════════════════════════════════════════════
-     Header
+     頂部列：品牌 / 檔案狀態 / 主要動作
      ════════════════════════════════════════════════════════════ -->
 <header class="app-header">
-  <div class="header-left">
-    <span class="header-icon">💰</span>
-    <h1 class="header-title">Financisto Backup Editor</h1>
-    <span class="dirty-indicator" id="dirtyIndicator" hidden title="有未儲存的變更">●</span>
+  <div class="brand">
+    <span class="brand-mark" data-icon="logo" aria-hidden="true"></span>
+    <div class="brand-text">
+      <strong class="brand-title">Financisto Backup Editor</strong>
+      <span id="fileMeta" class="brand-file" hidden></span>
+    </div>
   </div>
+  <span id="dirtyIndicator" class="status-chip" hidden>
+    <span class="status-dot"></span><span id="dirtyText">有未匯出的變更</span>
+  </span>
+  <span class="header-spacer"></span>
 
-  <div class="header-right">
-    <!-- ① 本機直接操作（不需登入 Google） -->
-    <div class="header-group">
-      <button id="btnUploadLocal"
-              class="btn btn-secondary"
-              title="從本機選擇 .backup 檔案載入（不需 Google 登入）">
-        📤 上傳 .backup
+  <div class="header-actions">
+    <div class="menu-wrap" id="openMenuWrap" hidden>
+      <button id="btnOpenMenu" class="btn btn-outline" aria-haspopup="menu" aria-expanded="false">
+        <span data-icon="folder" aria-hidden="true"></span><span class="btn-label">開啟其他備份</span>
       </button>
-      <button id="btnDownloadLocal"
-              class="btn btn-secondary"
-              hidden disabled
-              title="將目前編輯的備份下載到本機（不需 Google 登入）">
-        💾 下載 .backup
-      </button>
+      <div class="menu" id="openMenu" role="menu" hidden>
+        <button class="menu-item" role="menuitem" data-open="drive"><span data-icon="cloud" aria-hidden="true"></span>從 Google Drive 開啟…</button>
+        <button class="menu-item" role="menuitem" data-open="local"><span data-icon="upload" aria-hidden="true"></span>從電腦開啟…</button>
+      </div>
     </div>
 
-    <!-- 分隔線 -->
-    <div class="header-sep"></div>
-
-    <!-- ② Google Drive 操作 -->
-    <div id="userInfo" class="user-info" hidden>
-      <img id="userAvatar" class="user-avatar" src="" alt="使用者頭像" hidden>
-      <span id="userName"></span>
-      <button id="btnSignOut" class="btn btn-secondary btn-sm">登出</button>
+    <div class="menu-wrap split-btn" id="exportWrap" hidden>
+      <button id="btnExportPrimary" class="btn btn-primary split-main">匯出</button>
+      <button id="btnExportMenu" class="btn btn-primary split-toggle" aria-label="其他匯出方式" aria-haspopup="menu" aria-expanded="false">
+        <span data-icon="chevron" aria-hidden="true"></span>
+      </button>
+      <div class="menu menu-right" id="exportMenu" role="menu" hidden>
+        <button id="btnExport" class="menu-item" role="menuitem"><span data-icon="cloud" aria-hidden="true"></span>匯出到 Google Drive</button>
+        <button id="btnDownloadLocal" class="menu-item" role="menuitem"><span data-icon="download" aria-hidden="true"></span>下載 .backup 到電腦</button>
+      </div>
     </div>
-    <button id="btnSignIn"  class="btn btn-primary">使用 Google 帳號登入</button>
-    <button id="btnImport"  class="btn btn-secondary" hidden>📂 Drive 匯入</button>
-    <button id="btnExport"  class="btn btn-secondary" hidden disabled>☁️ Drive 匯出</button>
+
+    <button id="btnSignIn" class="btn btn-outline">以 Google 帳號登入</button>
+
+    <div class="menu-wrap" id="userInfo" hidden>
+      <button id="btnUserMenu" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="帳號選單">
+        <img id="userAvatar" class="user-avatar" src="" alt="" hidden>
+        <span id="userInitial" class="user-initial"></span>
+      </button>
+      <div class="menu menu-right" id="userMenu" role="menu" hidden>
+        <div class="menu-caption" id="userName"></div>
+        <button id="btnSignOut" class="menu-item" role="menuitem"><span data-icon="logout" aria-hidden="true"></span>登出 Google</button>
+      </div>
+    </div>
   </div>
 </header>
 
 <!-- ════════════════════════════════════════════════════════════
-     歡迎頁（未匯入時顯示）
+     開始頁（未載入備份時顯示）
      ════════════════════════════════════════════════════════════ -->
-<div id="welcomeScreen" class="welcome-screen">
-  <div class="welcome-content">
-    <div class="welcome-icon">📊</div>
-    <h2>歡迎使用 Financisto Backup Editor</h2>
-    <p>在瀏覽器中直接編輯 Financisto 的 <code>.backup</code> 備份檔案，<br>無須後端伺服器。</p>
-    <div class="welcome-steps">
-      <span class="step-local">📤 點擊「上傳 .backup」直接從本機載入備份檔案</span>
-      <span class="step-or">—— 或使用 Google Drive ——</span>
-      <span>① 點擊右上角「使用 Google 帳號登入」</span>
-      <span>② 點擊「📂 Drive 匯入」選擇備份檔案</span>
-      <span>③ 在各帳本分頁中瀏覽與編輯交易紀錄</span>
-      <span>④ 點擊「💾 下載 .backup」儲存到本機，或「☁️ Drive 匯出」存回 Drive</span>
+<main id="welcomeScreen" class="welcome-screen">
+  <div class="welcome-inner">
+    <div class="welcome-head">
+      <h1>開啟 Financisto 備份檔</h1>
+      <p>在瀏覽器中整理交易紀錄，完成後匯出，即可在 Financisto App 還原。<br>檔案只在你的瀏覽器處理，不會上傳到任何伺服器。</p>
     </div>
+    <div class="welcome-cards">
+      <button id="btnWelcomeDrive" class="open-card open-card-primary">
+        <span class="open-card-icon" data-icon="cloud" aria-hidden="true"></span>
+        <strong>從 Google Drive 開啟</strong>
+        <span class="open-card-desc">列出 Drive 中的 .backup 檔案，依日期排序。</span>
+        <span class="open-card-cta">選擇檔案</span>
+      </button>
+      <button id="btnWelcomeLocal" class="open-card">
+        <span class="open-card-icon" data-icon="upload" aria-hidden="true"></span>
+        <strong>從電腦開啟</strong>
+        <span class="open-card-desc">選擇本機的 .backup 檔，不需要登入。</span>
+        <span class="open-card-cta open-card-cta-ghost">瀏覽…</span>
+      </button>
+    </div>
+    <div id="dropZone" class="drop-zone">或把 .backup 檔案拖曳到這裡</div>
+    <section id="recentFiles" class="recent" hidden>
+      <h2>最近開啟（Google Drive）</h2>
+      <div id="recentList" class="recent-list"></div>
+    </section>
   </div>
-</div>
+</main>
 
 <!-- ════════════════════════════════════════════════════════════
-     主畫面（匯入後顯示）
+     主畫面（載入後顯示）
      ════════════════════════════════════════════════════════════ -->
 <div id="mainApp" class="main-app" hidden>
 
-  <!-- 側邊欄：帳本清單 -->
-  <div class="tab-bar-container">
-    <div class="sidebar-hd">
-      <span class="sidebar-hd-label">帳本</span>
-      <button id="btnSortDir" class="btn-sidebar-ctrl" title="切換排序方向">⬆</button>
-      <button id="btnToggleSortNum" class="btn-sidebar-ctrl" title="顯示/隱藏排序數字">#</button>
+  <!-- 左側：帳本 -->
+  <aside class="sidebar" aria-label="帳本">
+    <label class="search-box">
+      <span data-icon="search" aria-hidden="true"></span>
+      <input id="accountSearch" type="search" placeholder="搜尋帳本（Ctrl+K）" aria-label="搜尋帳本" autocomplete="off">
+    </label>
+    <div class="chip-row">
+      <button id="chipHideZero" class="chip" aria-pressed="false">隱藏餘額 0</button>
+      <button id="btnSortDir" class="chip" title="切換排序方向">排序：小→大</button>
+      <button id="btnToggleSortNum" class="chip" aria-pressed="false" title="顯示/隱藏排序數字">#</button>
     </div>
-    <div id="tabBar" class="tab-bar"></div>
-    <button id="btnAddAccount" title="新增帳本">＋ 新增帳本</button>
-  </div>
+    <nav id="tabBar" class="account-nav"></nav>
+    <button id="btnAddAccount" class="btn btn-dashed"><span data-icon="plus" aria-hidden="true"></span>新增帳本</button>
+  </aside>
 
-  <!-- 帳本面板 -->
-  <div class="account-panel">
+  <!-- 右側：帳本內容 -->
+  <section class="account-panel">
     <div class="account-header">
       <div class="account-info">
+        <span id="accountMeta" class="account-meta"></span>
         <h2 id="accountTitle">—</h2>
-        <span id="accountBalance" class="account-balance">—</span>
       </div>
-      <div class="account-actions">
-        <button id="btnBatchEdit" class="btn btn-secondary">⚏ 批次編輯</button>
-        <button id="btnAddTransaction" class="btn btn-primary">＋ 新增交易</button>
+      <div class="account-stats">
+        <div class="stat"><span class="stat-label">餘額</span><strong id="accountBalance" class="stat-value stat-lg">—</strong></div>
+        <div class="stat"><span class="stat-label">本月收入</span><strong id="statIncome" class="stat-value positive">—</strong></div>
+        <div class="stat"><span class="stat-label">本月支出</span><strong id="statExpense" class="stat-value negative">—</strong></div>
+      </div>
+      <span class="header-spacer"></span>
+      <button id="btnAddTransaction" class="btn btn-primary"><span data-icon="plus" aria-hidden="true"></span>新增交易</button>
+    </div>
+
+    <div class="toolbar">
+      <div id="filterGroup" class="filter-group">
+        <label class="search-box search-box-grow">
+          <span data-icon="search" aria-hidden="true"></span>
+          <input id="txSearch" type="search" placeholder="搜尋備註、分類、收款人、金額…" aria-label="搜尋交易" autocomplete="off">
+        </label>
+        <select id="txPeriod" class="select-pill" aria-label="期間">
+          <option value="all">期間：全部</option>
+          <option value="month">期間：本月</option>
+          <option value="3m">期間：近 3 個月</option>
+          <option value="12m">期間：近 12 個月</option>
+          <option value="year">期間：今年</option>
+        </select>
+        <select id="txKind" class="select-pill" aria-label="類型">
+          <option value="all">類型：全部</option>
+          <option value="expense">類型：支出</option>
+          <option value="income">類型：收入</option>
+          <option value="transfer">類型：轉帳</option>
+        </select>
+        <span id="filterCount" class="filter-count"></span>
+      </div>
+      <span class="header-spacer"></span>
+      <div class="segmented" role="group" aria-label="檢視模式">
+        <button id="btnModeBrowse" class="seg-btn is-active" aria-pressed="true">瀏覽</button>
+        <button id="btnBatchEdit" class="seg-btn" aria-pressed="false">表格編輯</button>
       </div>
     </div>
-    <div id="transactionList" class="transaction-list"></div>
-    <div id="batchEditContainer" class="batch-edit-container" hidden>
-      <div id="batchToolbar" class="batch-toolbar">
-        <span class="batch-add-group">
-          <button id="btnBatchAddRows" class="btn btn-sm btn-secondary">＋ 新增</button>
-          <select id="batchAddCount" class="batch-add-count" title="一次新增的列數">
-            <option value="10" selected>10 列</option>
-            <option value="20">20 列</option>
-            <option value="50">50 列</option>
-          </select>
-        </span>
-        <button id="btnBatchDeleteRows" class="btn btn-sm btn-secondary">🗑 刪除選取列</button>
-        <button id="btnBatchUndo" class="btn btn-sm btn-secondary" disabled>↩ 復原</button>
-        <button id="btnBatchRedo" class="btn btn-sm btn-secondary" disabled>↪ 重做</button>
-        <span id="batchStats" class="batch-stats"></span>
-        <span class="batch-toolbar-spacer"></span>
-        <button id="btnBatchCancel" class="btn btn-sm btn-secondary">取消</button>
-        <button id="btnBatchApply" class="btn btn-sm btn-primary">✔ 套用變更</button>
+
+    <div class="content-area">
+      <div id="transactionList" class="transaction-list"></div>
+
+      <div id="batchEditContainer" class="batch-edit-container" hidden>
+        <div id="batchToolbar" class="batch-toolbar">
+          <span class="batch-add-group">
+            <button id="btnBatchAddRows" class="btn btn-sm btn-outline"><span data-icon="plus" aria-hidden="true"></span>新增</button>
+            <select id="batchAddCount" class="batch-add-count" title="一次新增的列數">
+              <option value="10" selected>10 列</option>
+              <option value="20">20 列</option>
+              <option value="50">50 列</option>
+            </select>
+          </span>
+          <button id="btnBatchDeleteRows" class="btn btn-sm btn-outline"><span data-icon="trash" aria-hidden="true"></span>刪除選取列</button>
+          <button id="btnBatchUndo" class="btn btn-sm btn-outline" disabled><span data-icon="undo" aria-hidden="true"></span>復原</button>
+          <button id="btnBatchRedo" class="btn btn-sm btn-outline" disabled><span data-icon="redo" aria-hidden="true"></span>重做</button>
+          <span id="batchStats" class="batch-stats"></span>
+          <span class="batch-toolbar-spacer"></span>
+          <button id="btnBatchCancel" class="btn btn-sm btn-ghost">離開表格編輯</button>
+          <button id="btnBatchApply" class="btn btn-sm btn-primary"><span data-icon="check" aria-hidden="true"></span>套用變更</button>
+        </div>
+        <div class="batch-hint">點一下分類、收款人、轉帳帳本或狀態欄即可從清單選擇；雙擊或直接打字編輯文字；可從 Excel 貼上多列；Ctrl+Z 復原。</div>
+        <div id="batchGridWrap" class="batch-grid-wrap" tabindex="0">
+          <table id="batchGrid" class="batch-grid"></table>
+        </div>
       </div>
-      <div id="batchGridWrap" class="batch-grid-wrap" tabindex="0">
-        <table id="batchGrid" class="batch-grid"></table>
-      </div>
+
+      <!-- 單筆交易：右側面板（沿用 transactionModal 的 id 以相容既有開關邏輯） -->
+      <aside id="transactionModal" class="drawer" hidden aria-labelledby="transactionModalTitle">
+        <div class="drawer-header">
+          <h3 id="transactionModalTitle">新增交易</h3>
+          <button class="btn-icon" data-dismiss="transactionModal" aria-label="關閉"><span data-icon="close" aria-hidden="true"></span></button>
+        </div>
+        <form id="transactionForm" class="drawer-body" autocomplete="off">
+          <div class="segmented segmented-full" role="radiogroup" aria-label="交易類型">
+            <label class="seg-radio seg-expense"><input type="radio" name="txType" value="expense" checked><span>支出</span></label>
+            <label class="seg-radio seg-income"><input type="radio" name="txType" value="income"><span>收入</span></label>
+            <label class="seg-radio seg-transfer"><input type="radio" name="txType" value="transfer"><span>轉帳</span></label>
+          </div>
+          <div class="form-group">
+            <label for="txAmount">金額</label>
+            <input type="number" id="txAmount" class="input-amount" min="0" step="0.01" required placeholder="0.00" inputmode="decimal">
+          </div>
+          <div class="form-group">
+            <label for="txDate">日期與時間</label>
+            <input type="datetime-local" id="txDate" required>
+          </div>
+          <div class="form-group" id="transferGroup" hidden>
+            <label for="txToAccount">轉入帳本</label>
+            <select id="txToAccount"></select>
+          </div>
+          <div class="form-group">
+            <label for="txCategory">分類</label>
+            <select id="txCategory"><option value="0">（無分類）</option></select>
+          </div>
+          <div class="form-group">
+            <label for="txPayee">收款人 / 付款對象</label>
+            <select id="txPayee"><option value="0">（無）</option></select>
+          </div>
+          <div class="form-group">
+            <label for="txNote">備註</label>
+            <input type="text" id="txNote" placeholder="選填">
+          </div>
+          <div class="form-group">
+            <label for="txStatus">狀態</label>
+            <select id="txStatus">
+              <option value="UR">UR — 未核對（預設）</option>
+              <option value="PN">PN — 待處理</option>
+              <option value="CL">CL — 已清算</option>
+              <option value="RC">RC — 已核對</option>
+              <option value="RS">RS — 已還原</option>
+            </select>
+          </div>
+        </form>
+        <div class="drawer-footer">
+          <button id="btnDeleteTransaction" class="btn btn-danger-outline" hidden><span data-icon="trash" aria-hidden="true"></span>刪除</button>
+          <span class="header-spacer"></span>
+          <button class="btn btn-ghost" data-dismiss="transactionModal">取消</button>
+          <button id="btnSaveTransaction" class="btn btn-primary">儲存</button>
+        </div>
+        <p class="drawer-note">儲存只會修改瀏覽器中的備份，按右上角「匯出」才會寫回檔案。</p>
+      </aside>
     </div>
-  </div>
+  </section>
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
-     Modal：檔案選擇器
+     Modal：Google Drive 檔案選擇
      ════════════════════════════════════════════════════════════ -->
 <div id="filePickerModal" class="modal" hidden>
   <div class="modal-backdrop"></div>
-  <div class="modal-dialog">
+  <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="filePickerTitle">
     <div class="modal-header">
-      <h3>選擇備份檔案</h3>
-      <button class="btn-close" data-dismiss="filePickerModal">✕</button>
+      <h3 id="filePickerTitle">從 Google Drive 開啟</h3>
+      <button class="btn-icon" data-dismiss="filePickerModal" aria-label="關閉"><span data-icon="close" aria-hidden="true"></span></button>
     </div>
     <div class="modal-body">
       <div id="fileList" class="file-list">
-        <p class="empty-text">載入中...</p>
+        <p class="empty-text">載入中…</p>
       </div>
-      <div class="file-local-import">
-        <p>或從本機匯入 .backup 檔案：</p>
-        <input type="file" id="localFileInput" accept=".backup" class="file-input">
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ════════════════════════════════════════════════════════════
-     Modal：新增 / 編輯 交易
-     ════════════════════════════════════════════════════════════ -->
-<div id="transactionModal" class="modal" hidden>
-  <div class="modal-backdrop"></div>
-  <div class="modal-dialog">
-    <div class="modal-header">
-      <h3 id="transactionModalTitle">新增交易</h3>
-      <button class="btn-close" data-dismiss="transactionModal">✕</button>
-    </div>
-    <div class="modal-body">
-      <form id="transactionForm" autocomplete="off">
-
-        <!-- 交易類型 -->
-        <div class="form-group">
-          <label>交易類型</label>
-          <div class="radio-group">
-            <label class="radio-label">
-              <input type="radio" name="txType" value="expense" checked> 支出
-            </label>
-            <label class="radio-label">
-              <input type="radio" name="txType" value="income"> 收入
-            </label>
-            <label class="radio-label">
-              <input type="radio" name="txType" value="transfer"> 轉帳
-            </label>
-          </div>
-        </div>
-
-        <!-- 日期時間 -->
-        <div class="form-group">
-          <label for="txDate">日期與時間</label>
-          <input type="datetime-local" id="txDate" required>
-        </div>
-
-        <!-- 金額 -->
-        <div class="form-group">
-          <label for="txAmount">金額（正數，方向由交易類型決定）</label>
-          <input type="number" id="txAmount" min="0" step="0.01" required placeholder="0.00">
-        </div>
-
-        <!-- 備註 -->
-        <div class="form-group">
-          <label for="txNote">備註</label>
-          <input type="text" id="txNote" placeholder="（選填）">
-        </div>
-
-        <!-- 分類 -->
-        <div class="form-group">
-          <label for="txCategory">分類</label>
-          <select id="txCategory">
-            <option value="0">（無分類）</option>
-          </select>
-        </div>
-
-        <!-- 收款人 -->
-        <div class="form-group">
-          <label for="txPayee">收款人 / 付款對象</label>
-          <select id="txPayee">
-            <option value="0">（無）</option>
-          </select>
-        </div>
-
-        <!-- 轉帳目標帳本（僅轉帳顯示） -->
-        <div class="form-group" id="transferGroup" hidden>
-          <label for="txToAccount">轉帳目標帳本</label>
-          <select id="txToAccount"></select>
-        </div>
-
-        <!-- 狀態 -->
-        <div class="form-group">
-          <label for="txStatus">狀態</label>
-          <select id="txStatus">
-            <option value="UR">UR — 未對帳（預設）</option>
-            <option value="PN">PN — 待處理</option>
-            <option value="CL">CL — 已結算</option>
-            <option value="RC">RC — 已對帳</option>
-            <option value="RS">RS — 已還原</option>
-          </select>
-        </div>
-
-      </form>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-text" data-dismiss="transactionModal">取消</button>
-      <button id="btnSaveTransaction" class="btn btn-primary" style="background:var(--primary);color:#fff;">儲存</button>
     </div>
   </div>
 </div>
@@ -241,49 +268,43 @@
      ════════════════════════════════════════════════════════════ -->
 <div id="accountModal" class="modal" hidden>
   <div class="modal-backdrop"></div>
-  <div class="modal-dialog modal-sm">
+  <div class="modal-dialog modal-sm" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
     <div class="modal-header">
       <h3 id="accountModalTitle">新增帳本</h3>
-      <button class="btn-close" data-dismiss="accountModal">✕</button>
+      <button class="btn-icon" data-dismiss="accountModal" aria-label="關閉"><span data-icon="close" aria-hidden="true"></span></button>
     </div>
     <div class="modal-body">
       <form id="accountForm" autocomplete="off">
-
         <div class="form-group">
           <label for="acTitle">帳本名稱</label>
           <input type="text" id="acTitle" required placeholder="例如：我的錢包">
         </div>
-
-        <!-- 帳本類型（依 backup-file-editing-guide.md §2.2 AccountType） -->
         <div class="form-group">
           <label for="acType">帳本類型</label>
           <select id="acType">
-            <option value="CASH">現金（CASH）</option>
-            <option value="BANK">銀行帳戶（BANK）</option>
-            <option value="DEBIT_CARD">簽帳卡（DEBIT_CARD）</option>
-            <option value="CREDIT_CARD">信用卡（CREDIT_CARD）</option>
-            <option value="ELECTRONIC">電子支付（ELECTRONIC）</option>
-            <option value="ASSET">資產（ASSET）</option>
-            <option value="LIABILITY">負債（LIABILITY）</option>
-            <option value="OTHER">其他（OTHER）</option>
+            <option value="CASH">現金</option>
+            <option value="BANK">銀行帳戶</option>
+            <option value="DEBIT_CARD">簽帳卡</option>
+            <option value="CREDIT_CARD">信用卡</option>
+            <option value="ELECTRONIC">電子支付</option>
+            <option value="ASSET">資產</option>
+            <option value="LIABILITY">負債</option>
+            <option value="OTHER">其他</option>
           </select>
         </div>
-
         <div class="form-group">
           <label for="acCurrency">幣別</label>
           <select id="acCurrency"></select>
         </div>
-
         <div class="form-group">
           <label for="acSortOrder">排序數字（數字越小越前面）</label>
-          <input type="number" id="acSortOrder" min="0" step="1" placeholder="（選填，例如：100）">
+          <input type="number" id="acSortOrder" min="0" step="1" placeholder="選填，例如 100">
         </div>
-
       </form>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-text" data-dismiss="accountModal">取消</button>
-      <button id="btnSaveAccount" class="btn btn-primary" style="background:var(--primary);color:#fff;">儲存</button>
+      <button class="btn btn-ghost" data-dismiss="accountModal">取消</button>
+      <button id="btnSaveAccount" class="btn btn-primary">儲存</button>
     </div>
   </div>
 </div>
@@ -293,16 +314,16 @@
      ════════════════════════════════════════════════════════════ -->
 <div id="confirmDialog" class="modal" hidden>
   <div class="modal-backdrop"></div>
-  <div class="modal-dialog modal-sm">
+  <div class="modal-dialog modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
     <div class="modal-header">
-      <h3>確認操作</h3>
+      <h3 id="confirmTitle">確認操作</h3>
     </div>
     <div class="modal-body">
-      <p id="confirmMessage" style="white-space:pre-wrap;line-height:1.6;"></p>
+      <p id="confirmMessage" class="confirm-message"></p>
     </div>
     <div class="modal-footer">
-      <button id="confirmCancel" class="btn btn-text">取消</button>
-      <button id="confirmOk"     class="btn btn-danger">確定</button>
+      <button id="confirmCancel" class="btn btn-ghost">取消</button>
+      <button id="confirmOk" class="btn btn-primary">確定</button>
     </div>
   </div>
 </div>
@@ -312,48 +333,43 @@
      ════════════════════════════════════════════════════════════ -->
 <div id="batchDiffModal" class="modal" hidden>
   <div class="modal-backdrop"></div>
-  <div class="modal-dialog">
+  <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="batchDiffTitle">
     <div class="modal-header">
-      <h3>批次變更預覽</h3>
+      <h3 id="batchDiffTitle">套用前確認</h3>
     </div>
     <div class="modal-body">
       <p id="batchDiffSummary"></p>
       <div id="batchDiffList" class="batch-diff-list"></div>
     </div>
     <div class="modal-footer">
-      <button id="batchDiffCancel" class="btn btn-text">取消</button>
-      <button id="batchDiffOk" class="btn btn-primary" style="background:var(--primary);color:#fff;">確定套用</button>
+      <button id="batchDiffCancel" class="btn btn-ghost">取消</button>
+      <button id="batchDiffOk" class="btn btn-primary">確定套用</button>
     </div>
   </div>
 </div>
 
-<!-- ════════════════════════════════════════════════════════════
-     Loading Overlay
-     ════════════════════════════════════════════════════════════ -->
+<!-- Loading -->
 <div id="loadingOverlay" class="loading-overlay" hidden>
   <div class="loading-content">
     <div class="spinner"></div>
-    <p id="loadingText">載入中...</p>
+    <p id="loadingText">載入中…</p>
   </div>
 </div>
 
-<!-- ════════════════════════════════════════════════════════════
-     Toast 容器
-     ════════════════════════════════════════════════════════════ -->
-<div id="toastContainer" class="toast-container"></div>
+<!-- Toast -->
+<div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
-<!-- 本機上傳用隱藏 input（Header 按鈕觸發，獨立於 Modal） -->
-<input type="file" id="localUploadInput" accept=".backup" style="display:none" aria-hidden="true">
+<!-- 本機開啟用隱藏 input -->
+<input type="file" id="localUploadInput" accept=".backup" hidden>
 
-<!-- ════════════════════════════════════════════════════════════
-     Scripts（順序：lib → parser → drive → ui → app）
-     ════════════════════════════════════════════════════════════ -->
-<script src="js/backup-parser.js"></script>
-<script src="js/google-drive.js"></script>
-<script src="js/ui-tabs.js"></script>
-<script src="js/ui-transaction.js"></script>
-<script src="js/ui-batch-edit.js"></script>
-<script src="js/app.js"></script>
+<!-- Scripts（順序：icons → parser → drive → ui → app） -->
+<script src="js/icons.js?v=20261217"></script>
+<script src="js/backup-parser.js?v=20261217"></script>
+<script src="js/google-drive.js?v=20261217"></script>
+<script src="js/ui-tabs.js?v=20261217"></script>
+<script src="js/ui-transaction.js?v=20261217"></script>
+<script src="js/ui-batch-edit.js?v=20261217"></script>
+<script src="js/app.js?v=20261217"></script>
 
 </body>
 </html>

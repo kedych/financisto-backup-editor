@@ -16,6 +16,7 @@ financisto-backup-editor/
 ├── css/
 │   └── style.css           # Material Design 風格樣式
 ├── js/
+│   ├── icons.js            # 線條 SVG 圖示（[data-icon] 自動填入）
 │   ├── backup-parser.js    # .backup 解析 & 序列化（含 GZip）
 │   ├── google-drive.js     # Google Drive API v3 + OAuth 2.0
 │   ├── ui-tabs.js          # 帳本分頁 UI

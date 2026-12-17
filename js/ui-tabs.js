@@ -1,139 +1,228 @@
 /**
- * UITabs - 帳本分頁 UI 管理
+ * UITabs - 左側帳本清單 + 帳本標頭
  *
  * 依據：
  *  - financisto-webapp-prompt.md §F4
  *  - backup-file-editing-guide.md §2.2（account 表結構）
+ *
+ * 帳本依類型分組（可收合），支援搜尋與隱藏餘額 0 的帳本。
  */
 
 console.log('📄 ui-tabs.js 已加載');
 
 const UITabs = {
-  /**
-   * 渲染 Tab Bar
-   * @param {Array}   accounts         - account 陣列
-   * @param {string}  currentAccountId
-   * @param {Array}   transactions     - 所有交易（即時計算餘額）
-   * @param {Array}   currencies       - currency 陣列
-   * @param {string}  sortDir          - 'asc' | 'desc'（依 sort_order 排序）
-   * @param {boolean} showSortNum      - 是否在帳本名稱前顯示排序數字
-   */
-  render(accounts, currentAccountId, transactions, currencies, sortDir = 'asc', showSortNum = false) {
-    const tabBar = document.getElementById('tabBar');
-    tabBar.innerHTML = '';
+  TYPE_LABELS: {
+    CASH: '現金', BANK: '銀行', DEBIT_CARD: '簽帳卡', CREDIT_CARD: '信用卡',
+    ELECTRONIC: '電子支付', ASSET: '資產', LIABILITY: '負債', OTHER: '其他'
+  },
+  TYPE_ORDER: ['CASH', 'BANK', 'DEBIT_CARD', 'CREDIT_CARD', 'ELECTRONIC', 'ASSET', 'LIABILITY', 'OTHER'],
 
-    // 只顯示啟用中的帳本（is_active !== '0'）
-    const activeAccounts = (accounts || []).filter(a => a.is_active !== '0');
-
-    if (activeAccounts.length === 0) {
-      tabBar.innerHTML = '<span class="tab-empty">尚無帳本，請點擊 ＋ 新增</span>';
-      return;
-    }
-
-    // 依 sort_order 排序
-    const sorted = [...activeAccounts].sort((a, b) => {
-      const ao = parseInt(a.sort_order || '0');
-      const bo = parseInt(b.sort_order || '0');
-      return sortDir === 'asc' ? ao - bo : bo - ao;
-    });
-
-    for (const account of sorted) {
-      // 即時計算餘額（不依賴 account.total_amount，因為那個值還原後才重算）
-      const balance = calculateAccountBalance(account._id, transactions || []);
-      const currency = (currencies || []).find(c => c._id === account.currency_id);
-      const symbol = currency ? (currency.symbol || currency.name || '') : '';
-      const decimals = currency ? parseInt(currency.decimals || '2') : 2;
-      const balanceDisplay = (balance / 100).toFixed(decimals);
-
-      const tab = document.createElement('div');
-      tab.className = 'tab' + (account._id === currentAccountId ? ' active' : '');
-      tab.dataset.accountId = account._id;
-      tab.title = `${account.title}（右鍵可編輯/刪除）`;
-
-      const sortNumHtml = showSortNum
-        ? `<span class="tab-sort-num">${this._esc(account.sort_order || '0')}</span>`
-        : '';
-
-      tab.innerHTML = `
-        ${sortNumHtml}
-        <span class="tab-title">${this._esc(account.title)}</span>
-        <span class="tab-balance ${balance >= 0 ? 'positive' : 'negative'}">${this._esc(symbol)}\u00a0${balanceDisplay}</span>
-      `;
-
-      // 左鍵：切換帳本
-      tab.addEventListener('click', () => App.switchAccount(account._id));
-
-      // 右鍵：跳出編輯/刪除選單
-      tab.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        this._showContextMenu(e.clientX, e.clientY, account);
-      });
-
-      tabBar.appendChild(tab);
-    }
+  /** 依帳本 type 取得分組 key（未知類型歸入 OTHER） */
+  groupKey(account) {
+    const type = String(account.type || 'OTHER').toUpperCase();
+    return this.TYPE_LABELS[type] ? type : 'OTHER';
   },
 
   /**
-   * 渲染帳本頭部（名稱 + 餘額）
+   * 渲染帳本清單
+   * @param {Array}   accounts
+   * @param {string}  currentAccountId
+   * @param {Array}   transactions
+   * @param {Array}   currencies
+   * @param {string}  sortDir       - 'asc' | 'desc'（依 sort_order）
+   * @param {boolean} showSortNum
+   * @param {Object}  view          - { query, hideZero, collapsed:Set }
    */
-  renderAccountHeader(account, balance, currency) {
-    const titleEl  = document.getElementById('accountTitle');
+  render(accounts, currentAccountId, transactions, currencies, sortDir = 'asc', showSortNum = false, view = {}) {
+    const nav = document.getElementById('tabBar');
+    nav.innerHTML = '';
+
+    const active = (accounts || []).filter(a => a.is_active !== '0');
+    if (active.length === 0) {
+      nav.innerHTML = '<span class="tab-empty">尚無帳本，請點下方「新增帳本」</span>';
+      return;
+    }
+
+    const balances = this._balances(transactions || []);
+    const curMap = new Map((currencies || []).map(c => [c._id, c]));
+    const query = String(view.query || '').trim().toLowerCase();
+    const collapsed = view.collapsed || new Set();
+
+    const sorted = [...active].sort((a, b) => {
+      const d = parseInt(a.sort_order || '0') - parseInt(b.sort_order || '0');
+      return sortDir === 'asc' ? d : -d;
+    });
+
+    const groups = new Map();
+    for (const account of sorted) {
+      const balance = balances.get(account._id) || 0;
+      if (query && !String(account.title || '').toLowerCase().includes(query)) continue;
+      if (view.hideZero && balance === 0 && account._id !== currentAccountId) continue;
+      const key = this.groupKey(account);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ account, balance });
+    }
+
+    if (groups.size === 0) {
+      nav.innerHTML = `<span class="tab-empty">找不到符合「${this._esc(view.query || '')}」的帳本</span>`;
+      return;
+    }
+
+    for (const key of this.TYPE_ORDER) {
+      const items = groups.get(key);
+      if (!items) continue;
+      const group = document.createElement('div');
+      // 搜尋時一律展開
+      group.className = 'acc-group' + (collapsed.has(key) && !query ? ' is-collapsed' : '');
+
+      // 小計：只在同一幣別時顯示
+      const curIds = new Set(items.map(i => i.account.currency_id));
+      let totalHtml = '';
+      if (curIds.size === 1) {
+        const cur = curMap.get([...curIds][0]);
+        const total = items.reduce((s, i) => s + i.balance, 0);
+        totalHtml = `<span class="acc-group-total ${total < 0 ? 'negative' : ''}">${this._esc(this._symbol(cur))} ${this.formatMoney(total, cur)}</span>`;
+      }
+      const head = document.createElement('button');
+      head.className = 'acc-group-head';
+      head.setAttribute('aria-expanded', String(!group.classList.contains('is-collapsed')));
+      head.innerHTML = `${Icons.svg('chevron', 14)}<span class="acc-group-name">${this.TYPE_LABELS[key]}・${items.length}</span>${totalHtml}`;
+      head.addEventListener('click', () => App.toggleGroup(key));
+      group.appendChild(head);
+
+      const list = document.createElement('div');
+      list.className = 'acc-group-items';
+      for (const { account, balance } of items) {
+        list.appendChild(this._accountItem(account, balance, curMap.get(account.currency_id), account._id === currentAccountId, showSortNum));
+      }
+      group.appendChild(list);
+      nav.appendChild(group);
+    }
+
+    nav.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest' });
+  },
+
+  _accountItem(account, balance, currency, isActive, showSortNum) {
+    const tab = document.createElement('div');
+    tab.className = 'tab' + (isActive ? ' active' : '');
+    tab.dataset.accountId = account._id;
+    tab.setAttribute('role', 'button');
+    tab.tabIndex = 0;
+    tab.title = `${account.title}（右鍵或 ⋯ 可編輯 / 刪除）`;
+    if (isActive) tab.setAttribute('aria-current', 'true');
+    tab.innerHTML = `
+      ${showSortNum ? `<span class="tab-sort-num">${this._esc(account.sort_order || '0')}</span>` : ''}
+      <span class="tab-title">${this._esc(account.title)}</span>
+      <span class="tab-balance ${balance < 0 ? 'negative' : ''}">${this.formatMoney(balance, currency)}</span>
+      <button class="btn-icon tab-more" aria-label="${this._esc(account.title)} 的更多動作">${Icons.svg('more', 16)}</button>`;
+
+    tab.addEventListener('click', e => {
+      if (e.target.closest('.tab-more')) return;
+      App.switchAccount(account._id);
+    });
+    tab.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === tab) { e.preventDefault(); App.switchAccount(account._id); }
+    });
+    tab.querySelector('.tab-more').addEventListener('click', e => {
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      this._showContextMenu(r.left, r.bottom + 4, account);
+    });
+    tab.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      this._showContextMenu(e.clientX, e.clientY, account);
+    });
+    return tab;
+  },
+
+  /** 一次算出所有帳本餘額（與 calculateAccountBalance 規則一致） */
+  _balances(transactions) {
+    const map = new Map();
+    for (const tx of transactions) {
+      const tmpl = tx.is_template;
+      if (tmpl !== undefined && tmpl !== null && tmpl !== '0' && tmpl !== 0) continue;
+      const pid = tx.parent_id;
+      if (pid !== undefined && pid !== null && pid !== '' && pid !== '0' && pid !== 0) continue;
+      map.set(tx.from_account_id, (map.get(tx.from_account_id) || 0) + parseInt(tx.from_amount || '0'));
+      const to = tx.to_account_id;
+      if (to !== tx.from_account_id) map.set(to, (map.get(to) || 0) + parseInt(tx.to_amount || '0'));
+    }
+    return map;
+  },
+
+  /**
+   * 渲染帳本標頭（名稱、類型、餘額、本月收支）
+   */
+  renderAccountHeader(account, balance, currency, monthStats) {
+    const titleEl = document.getElementById('accountTitle');
+    const metaEl = document.getElementById('accountMeta');
     const balanceEl = document.getElementById('accountBalance');
+    const incEl = document.getElementById('statIncome');
+    const expEl = document.getElementById('statExpense');
 
     if (!account) {
-      titleEl.textContent  = '';
-      balanceEl.textContent = '';
+      titleEl.textContent = '請選擇帳本';
+      metaEl.textContent = '';
+      balanceEl.textContent = '—';
+      incEl.textContent = '—';
+      expEl.textContent = '—';
       return;
     }
-
-    const symbol  = currency ? (currency.symbol || currency.name || '') : '';
-    const decimals = currency ? parseInt(currency.decimals || '2') : 2;
-    const balanceDisplay = (balance / 100).toFixed(decimals);
-
-    titleEl.textContent  = account.title;
-    balanceEl.textContent = `餘額：${symbol}\u00a0${balanceDisplay}`;
-    balanceEl.className  = 'account-balance ' + (balance >= 0 ? 'positive' : 'negative');
+    const symbol = this._symbol(currency);
+    titleEl.textContent = account.title;
+    metaEl.textContent = `${this.TYPE_LABELS[this.groupKey(account)]}${currency ? ' · ' + (currency.name || '') : ''}`;
+    balanceEl.textContent = `${symbol} ${this.formatMoney(balance, currency)}`.trim();
+    balanceEl.className = 'stat-value stat-lg' + (balance < 0 ? ' negative' : '');
+    const stats = monthStats || { income: 0, expense: 0 };
+    incEl.textContent = (stats.income ? '+' : '') + this.formatMoney(stats.income, currency);
+    expEl.textContent = (stats.expense ? '−' : '') + this.formatMoney(Math.abs(stats.expense), currency);
   },
 
-  // ── 私有方法 ──────────────────────────────────────────────────────────────
+  /** 金額（分）→ 千分位字串，依幣別小數位數 */
+  formatMoney(cents, currency) {
+    const decimals = currency && currency.decimals != null ? parseInt(currency.decimals) : 2;
+    const value = Number(cents) / 100;
+    const text = Math.abs(value).toLocaleString('zh-TW', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    return (value < 0 ? '−' : '') + text;
+  },
+
+  _symbol(currency) {
+    return currency ? (currency.symbol || currency.name || '') : '';
+  },
+
+  // ── 帳本選單（右鍵 / ⋯） ──────────────────────────────────────────────────
 
   _showContextMenu(x, y, account) {
-    const existing = document.getElementById('tabContextMenu');
-    if (existing) existing.remove();
-
+    document.getElementById('tabContextMenu')?.remove();
     const menu = document.createElement('div');
     menu.id = 'tabContextMenu';
-    menu.className = 'context-menu';
-    menu.style.left = x + 'px';
-    menu.style.top  = y + 'px';
-
+    menu.className = 'menu context-menu';
+    menu.setAttribute('role', 'menu');
     menu.innerHTML = `
-      <div class="context-item" data-action="edit">✏️&ensp;編輯帳本</div>
-      <div class="context-item danger" data-action="delete">🗑️&ensp;刪除帳本</div>
-    `;
-
-    menu.querySelector('[data-action="edit"]').addEventListener('click', () => {
-      menu.remove();
-      App.openEditAccountModal(account._id); // 讓 App 傳入 currencies
-    });
-    menu.querySelector('[data-action="delete"]').addEventListener('click', () => {
-      menu.remove();
-      App.deleteAccount(account._id);
-    });
-
+      <button class="menu-item" role="menuitem" data-action="edit">${Icons.svg('edit')}編輯帳本</button>
+      <button class="menu-item danger" role="menuitem" data-action="delete">${Icons.svg('trash')}刪除帳本</button>`;
     document.body.appendChild(menu);
-
-    // 點擊其他地方自動關閉
-    const closeMenu = () => { menu.remove(); document.removeEventListener('click', closeMenu); };
-    setTimeout(() => document.addEventListener('click', closeMenu), 0);
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.min(x, window.innerWidth - w - 8) + 'px';
+    menu.style.top = Math.min(y, window.innerHeight - h - 8) + 'px';
+    menu.querySelector('[data-action="edit"]').addEventListener('click', () => { close(); App.openEditAccountModal(account._id); });
+    menu.querySelector('[data-action="delete"]').addEventListener('click', () => { close(); App.deleteAccount(account._id); });
+    menu.querySelector('.menu-item').focus();
+    const close = () => {
+      menu.remove();
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('keydown', onKey);
+    };
+    const outside = e => { if (!menu.contains(e.target)) close(); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    setTimeout(() => {
+      document.addEventListener('mousedown', outside);
+      document.addEventListener('keydown', onKey);
+    }, 0);
   },
 
   _esc(str) {
     if (str == null) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 };

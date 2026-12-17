@@ -18,185 +18,243 @@ const UITransaction = {
 
   // ── 交易列表 ──────────────────────────────────────────────────────────────
 
-  /**
-   * 渲染交易清單
-   *
-   * 顯示條件（§F4）：
-   *   - is_template = 0（一般交易，非範本/排程）
-   *   - parent_id   = 0 或空（非分拆子項）
-   *   - from_account_id = accountId  OR  to_account_id = accountId
-   *
-   * 排序：依 datetime 降序（最新在上）
-   */
-  renderTransactionList(accountId, transactions, categories, accounts) {
-    const container = document.getElementById('transactionList');
+  /** 一次渲染的列數上限（其餘按「顯示更多」） */
+  PAGE_SIZE: 400,
+  _listState: null,
+  selectedTxId: null,
+  STATUS_LABELS: { UR: '未核對', PN: '待處理', CL: '已清算', RC: '已核對', RS: '已還原' },
 
-    // 過濾
-    const txs = (transactions || []).filter(tx => {
+  /** 此帳本顯示的交易（一般交易、非分拆子項），依日期降序 */
+  accountTransactions(accountId, transactions) {
+    return (transactions || []).filter(tx => {
       const tmpl = tx.is_template;
       if (tmpl !== undefined && tmpl !== null && tmpl !== '' && tmpl !== '0' && tmpl !== 0) return false;
       const pid = tx.parent_id;
       if (pid !== undefined && pid !== null && pid !== '' && pid !== '0' && pid !== 0) return false;
       return tx.from_account_id === accountId || tx.to_account_id === accountId;
-    });
+    }).sort((a, b) => parseInt(b.datetime || '0') - parseInt(a.datetime || '0'));
+  },
 
-    // 降序
-    txs.sort((a, b) => parseInt(b.datetime || '0') - parseInt(a.datetime || '0'));
+  /** 交易在此帳本的金額（分）與類型 */
+  _amountOf(tx, accountId) {
+    const isTransfer = tx.to_account_id && tx.to_account_id !== '0' && tx.to_account_id !== 0;
+    const amount = tx.from_account_id === accountId ? parseInt(tx.from_amount || '0') : parseInt(tx.to_amount || '0');
+    return { amount, kind: isTransfer ? 'transfer' : (amount >= 0 ? 'income' : 'expense'), isTransfer };
+  },
 
-    if (txs.length === 0) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-icon">📋</div>
-          <p>此帳本目前沒有交易紀錄</p>
-          <p class="empty-hint">點擊「＋ 新增交易」新增第一筆交易</p>
-        </div>`;
+  /** 本月收入 / 支出（不含轉帳） */
+  monthStats(accountId, transactions) {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    let income = 0, expense = 0;
+    for (const tx of this.accountTransactions(accountId, transactions)) {
+      if (parseInt(tx.datetime || '0') < start) break;
+      const { amount, isTransfer } = this._amountOf(tx, accountId);
+      if (isTransfer) continue;
+      if (amount >= 0) income += amount; else expense += amount;
+    }
+    return { income, expense };
+  },
+
+  _periodStart(period) {
+    const now = new Date();
+    if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    if (period === '3m') return new Date(now.getFullYear(), now.getMonth() - 2, 1).getTime();
+    if (period === '12m') return new Date(now.getFullYear(), now.getMonth() - 11, 1).getTime();
+    if (period === 'year') return new Date(now.getFullYear(), 0, 1).getTime();
+    return null;
+  },
+
+  /**
+   * 渲染交易清單（依月份分組，支援搜尋 / 期間 / 類型篩選）
+   * @param {Object} filters - { query, period, kind }
+   */
+  renderTransactionList(accountId, transactions, categories, accounts, payees, currency, filters = {}) {
+    const container = document.getElementById('transactionList');
+    const catMap = Object.fromEntries((categories || []).map(c => [c._id, c]));
+    const accMap = Object.fromEntries((accounts || []).map(a => [a._id, a]));
+    const payeeMap = Object.fromEntries((payees || []).map(p => [p._id, p]));
+    const all = this.accountTransactions(accountId, transactions);
+
+    const query = String(filters.query || '').trim().toLowerCase();
+    const since = this._periodStart(filters.period);
+    const kind = filters.kind || 'all';
+    const rows = [];
+    for (const tx of all) {
+      if (since !== null && parseInt(tx.datetime || '0') < since) continue;
+      const info = this._amountOf(tx, accountId);
+      if (kind !== 'all' && info.kind !== kind) continue;
+      const isSplit = String(tx.category_id) === '-1';
+      const cat = catMap[tx.category_id];
+      const otherId = info.isTransfer ? (tx.from_account_id === accountId ? tx.to_account_id : tx.from_account_id) : null;
+      const other = otherId ? accMap[otherId] : null;
+      const payee = payeeMap[tx.payee_id];
+      const view = {
+        tx, ...info, isSplit,
+        catTitle: isSplit ? '分拆' : (cat ? cat.title : ''),
+        otherTitle: otherId ? (other ? other.title : `帳本#${otherId}`) : '',
+        incoming: info.isTransfer && tx.from_account_id !== accountId,
+        payeeTitle: payee ? payee.title : ''
+      };
+      if (query) {
+        const amountText = (Math.abs(info.amount) / 100).toFixed(2);
+        const hay = [tx.note, view.catTitle, view.otherTitle, view.payeeTitle, amountText, amountText.replace(/\.00$/, '')].join('\n').toLowerCase();
+        if (!hay.includes(query)) continue;
+      }
+      rows.push(view);
+    }
+
+    const filtered = query || since !== null || kind !== 'all';
+    const countEl = document.getElementById('filterCount');
+    if (countEl) countEl.textContent = filtered ? `顯示 ${rows.length} / ${all.length} 筆` : `共 ${all.length} 筆`;
+
+    if (rows.length === 0) {
+      container.innerHTML = all.length === 0
+        ? `<div class="empty-state">${Icons.svg('list', 32)}<strong>此帳本目前沒有交易紀錄</strong><span>點右上角「新增交易」建立第一筆，或切到「表格編輯」一次輸入多筆。</span></div>`
+        : `<div class="empty-state">${Icons.svg('search', 32)}<strong>沒有符合條件的交易</strong><span>試試清除搜尋字詞或調整期間、類型。</span></div>`;
       return;
     }
 
-    // 建立查詢 Map
-    const catMap = Object.fromEntries((categories || []).map(c => [c._id, c]));
-    const accMap = Object.fromEntries((accounts  || []).map(a => [a._id, a]));
-
+    this._listState = { accountId, rows, catMap, allTxs: transactions || [], currency, shown: 0 };
     container.innerHTML = '';
     const table = document.createElement('table');
     table.className = 'tx-table';
     table.innerHTML = `
-      <thead>
-        <tr>
-          <th class="col-date">日期</th>
-          <th class="col-note">備註 / 對象</th>
-          <th class="col-cat">分類</th>
-          <th class="col-amt text-right">金額</th>
-          <th class="col-act">操作</th>
-        </tr>
-      </thead>`;
+      <thead><tr>
+        <th class="col-date">日期</th>
+        <th class="col-note">備註</th>
+        <th class="col-cat">分類 / 轉帳</th>
+        <th class="col-payee">收款人</th>
+        <th class="col-amt">金額</th>
+        <th class="col-status">狀態</th>
+      </tr></thead>`;
     const tbody = document.createElement('tbody');
     table.appendChild(tbody);
     container.appendChild(table);
+    this._renderMore(tbody);
+  },
 
-    for (const tx of txs) {
-      this._appendTxRow(tbody, tx, accountId, catMap, accMap, transactions || []);
+  _renderMore(tbody) {
+    const st = this._listState;
+    const container = document.getElementById('transactionList');
+    container.querySelector('.list-more')?.remove();
+    const end = Math.min(st.rows.length, st.shown + this.PAGE_SIZE);
+    // 月份小計以全部符合條件的列計算
+    if (!st.monthSums) {
+      st.monthSums = new Map();
+      for (const v of st.rows) {
+        const key = this._monthKey(v.tx);
+        const m = st.monthSums.get(key) || { income: 0, expense: 0 };
+        if (!v.isTransfer) { if (v.amount >= 0) m.income += v.amount; else m.expense += v.amount; }
+        st.monthSums.set(key, m);
+      }
+    }
+    const frag = document.createDocumentFragment();
+    for (let i = st.shown; i < end; i++) {
+      const v = st.rows[i];
+      const key = this._monthKey(v.tx);
+      if (key !== st.lastMonth) {
+        st.lastMonth = key;
+        const sum = st.monthSums.get(key);
+        const tr = document.createElement('tr');
+        tr.className = 'tx-month';
+        const [y, mo] = key.split('-');
+        const parts = [];
+        if (sum.income) parts.push(`收入 <span class="positive">+${UITabs.formatMoney(sum.income, st.currency)}</span>`);
+        if (sum.expense) parts.push(`支出 <span class="negative">−${UITabs.formatMoney(Math.abs(sum.expense), st.currency)}</span>`);
+        tr.innerHTML = `<td colspan="6">${y} 年 ${Number(mo)} 月<span class="tx-month-sum">${parts.join('<span class="sum-sep">·</span>')}</span></td>`;
+        frag.appendChild(tr);
+      }
+      frag.appendChild(this._txRow(v, st));
+    }
+    tbody.appendChild(frag);
+    st.shown = end;
+    if (end < st.rows.length) {
+      const more = document.createElement('div');
+      more.className = 'list-more';
+      more.innerHTML = `<button class="btn btn-outline">顯示更多（還有 ${st.rows.length - end} 筆）</button>`;
+      more.querySelector('button').addEventListener('click', () => this._renderMore(tbody));
+      container.appendChild(more);
     }
   },
 
-  _appendTxRow(tbody, tx, accountId, catMap, accMap, allTxs) {
+  _monthKey(tx) {
+    const d = new Date(parseInt(tx.datetime || '0'));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  _txRow(v, st) {
+    const { tx } = v;
     const row = document.createElement('tr');
-    row.className = 'tx-row';
+    row.className = 'tx-row' + (tx._id === this.selectedTxId ? ' is-selected' : '');
     row.dataset.txId = tx._id;
+    row.tabIndex = 0;
 
-    // ── 日期 ──
-    const dt  = parseInt(tx.datetime || '0');
-    const d   = new Date(dt);
-    const dateStr = d.toLocaleDateString('zh-TW', { year: '2-digit', month: '2-digit', day: '2-digit' });
+    const d = new Date(parseInt(tx.datetime || '0'));
+    const wd = '日一二三四五六'[d.getDay()];
+    const dateStr = `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} 週${wd}`;
 
-    // ── 備註 ──
-    let noteHtml = this._esc(tx.note || '');
-
-    // 轉帳標示
-    const toAccId = tx.to_account_id;
-    const isTransfer = toAccId && toAccId !== '0' && toAccId !== 0;
-    if (isTransfer) {
-      if (tx.from_account_id === accountId) {
-        const toAcc = accMap[toAccId];
-        noteHtml += `<span class="transfer-tag">→\u00a0${this._esc(toAcc ? toAcc.title : `帳本#${toAccId}`)}</span>`;
-      } else {
-        const fromAcc = accMap[tx.from_account_id];
-        noteHtml += `<span class="transfer-tag">←\u00a0${this._esc(fromAcc ? fromAcc.title : `帳本#${tx.from_account_id}`)}</span>`;
-      }
-    }
-
-    // ── 分類 ──
-    const catId = tx.category_id;
-    const isSplit = catId === '-1' || catId === -1;
     let catHtml = '';
-    if (isSplit) {
-      catHtml = '<span class="tag-split">分拆</span>';
-    } else if (catId && catId !== '0' && catId !== 0) {
-      const cat = catMap[catId];
-      catHtml = cat ? this._esc(cat.title) : `<span class="tag-missing">#${catId}</span>`;
-    }
+    if (v.isSplit) catHtml = `<span class="tag tag-split">${Icons.svg('split', 12)}分拆（點開明細）</span>`;
+    else if (v.isTransfer) catHtml = `<span class="tag tag-transfer" title="${this._esc(v.otherTitle)}">${Icons.svg(v.incoming ? 'arrowIn' : 'arrowOut', 12)}${this._esc(v.otherTitle)}</span>`;
+    else if (v.catTitle) catHtml = `<span class="tag">${this._esc(v.catTitle)}</span>`;
+    else if (tx.category_id && tx.category_id !== '0') catHtml = `<span class="tag tag-missing">#${this._esc(tx.category_id)}</span>`;
 
-    // ── 金額 ──
-    // 若此帳本為 from_account_id → 取 from_amount；否則為轉入 → 取 to_amount
-    let amount;
-    if (tx.from_account_id === accountId) {
-      amount = parseInt(tx.from_amount || '0');
-    } else {
-      amount = parseInt(tx.to_amount || '0');
-    }
-    const amtAbs    = Math.abs(amount) / 100;
-    const amtClass  = amount >= 0 ? 'tx-amount income' : 'tx-amount expense';
-    const amtPrefix = amount >= 0 ? '+' : '-';
-    const amtStr    = amtAbs.toFixed(2);
-
-    // ── 操作按鈕 ──
-    const editBtn   = isSplit ? '' : `<button class="btn-act edit-btn" title="編輯">✏️</button>`;
-    const expandBtn = isSplit ? `<button class="btn-act expand-btn" title="展開子交易">📂</button>` : '';
-
+    const amt = UITabs.formatMoney(Math.abs(v.amount), st.currency);
+    const status = tx.status || 'UR';
     row.innerHTML = `
       <td class="col-date">${dateStr}</td>
-      <td class="col-note">${noteHtml}</td>
+      <td class="col-note" title="${this._esc(tx.note || '')}">${this._esc(tx.note || '')}</td>
       <td class="col-cat">${catHtml}</td>
-      <td class="col-amt text-right"><span class="${amtClass}">${amtPrefix}${amtStr}</span></td>
-      <td class="col-act">
-        ${editBtn}
-        <button class="btn-act delete-btn" title="刪除">🗑️</button>
-        ${expandBtn}
-      </td>`;
+      <td class="col-payee">${this._esc(v.payeeTitle)}</td>
+      <td class="col-amt"><span class="tx-amount ${v.kind}">${v.amount >= 0 ? '+' : '−'}${amt}</span></td>
+      <td class="col-status" title="${status}">${this.STATUS_LABELS[status] || status}</td>`;
 
-    // 事件綁定
-    if (!isSplit) {
-      row.querySelector('.edit-btn').addEventListener('click', () => App.editTransaction(tx._id));
-    }
-    row.querySelector('.delete-btn').addEventListener('click', () => App.deleteTransaction(tx._id));
-    if (isSplit) {
-      row.querySelector('.expand-btn').addEventListener('click', () =>
-        this._toggleSplitChildren(tbody, tx._id, catMap, allTxs, row)
-      );
-    }
+    const open = () => {
+      if (v.isSplit) this._toggleSplitChildren(row.parentNode, tx._id, st.catMap, st.allTxs, row);
+      else App.editTransaction(tx._id);
+    };
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); open(); } });
+    return row;
+  },
 
-    tbody.appendChild(row);
+  /** 標示目前在右側面板中的交易 */
+  markSelected(txId) {
+    this.selectedTxId = txId;
+    document.querySelectorAll('#transactionList .tx-row.is-selected').forEach(r => r.classList.remove('is-selected'));
+    if (txId) document.querySelector(`#transactionList .tx-row[data-tx-id="${CSS.escape(txId)}"]`)?.classList.add('is-selected');
   },
 
   /** 展開 / 收合 分拆子交易 */
   _toggleSplitChildren(tbody, parentId, catMap, allTxs, parentRow) {
-    const existing = tbody.querySelectorAll(`[data-parent="${parentId}"]`);
-    if (existing.length > 0) {
-      existing.forEach(r => r.remove());
-      return;
-    }
+    const existing = tbody.querySelectorAll(`[data-parent="${CSS.escape(parentId)}"]`);
+    if (existing.length > 0) { existing.forEach(r => r.remove()); return; }
 
     const children = allTxs.filter(tx => tx.parent_id === parentId);
-    let insertAfter = parentRow;
-
     if (children.length === 0) {
       const emptyRow = document.createElement('tr');
       emptyRow.dataset.parent = parentId;
       emptyRow.className = 'split-child-row';
-      emptyRow.innerHTML = `<td colspan="5" class="split-empty">（此分拆交易沒有子項）</td>`;
+      emptyRow.innerHTML = '<td colspan="6" class="split-empty">（此分拆交易沒有子項）</td>';
       parentRow.insertAdjacentElement('afterend', emptyRow);
       return;
     }
-
+    let insertAfter = parentRow;
     for (const child of children) {
       const childRow = document.createElement('tr');
       childRow.dataset.parent = parentId;
       childRow.className = 'split-child-row';
-
-      const cat      = catMap[child.category_id];
-      const catName  = cat ? this._esc(cat.title) : (child.category_id ? `#${child.category_id}` : '');
-      const amount   = parseInt(child.from_amount || '0');
-      const amtAbs   = Math.abs(amount) / 100;
-      const amtClass = amount >= 0 ? 'tx-amount income' : 'tx-amount expense';
-      const amtPfx   = amount >= 0 ? '+' : '-';
-
+      const cat = catMap[child.category_id];
+      const catName = cat ? this._esc(cat.title) : (child.category_id ? `#${this._esc(child.category_id)}` : '');
+      const amount = parseInt(child.from_amount || '0');
       childRow.innerHTML = `
         <td class="col-date split-indent">└</td>
         <td class="col-note">${this._esc(child.note || '')}</td>
-        <td class="col-cat">${catName}</td>
-        <td class="col-amt text-right"><span class="${amtClass}">${amtPfx}${amtAbs.toFixed(2)}</span></td>
-        <td class="col-act"></td>`;
-
+        <td class="col-cat">${catName ? `<span class="tag">${catName}</span>` : ''}</td>
+        <td class="col-payee"></td>
+        <td class="col-amt"><span class="tx-amount ${amount >= 0 ? 'income' : 'expense'}">${amount >= 0 ? '+' : '−'}${UITabs.formatMoney(Math.abs(amount), this._listState && this._listState.currency)}</span></td>
+        <td class="col-status"></td>`;
       insertAfter.insertAdjacentElement('afterend', childRow);
       insertAfter = childRow;
     }
@@ -211,6 +269,8 @@ const UITransaction = {
     this.editingId = null;
     this.editingSourceAccountId = accountId;
     document.getElementById('transactionModalTitle').textContent = '新增交易';
+    document.getElementById('btnDeleteTransaction').hidden = true;
+    this.markSelected(null);
     document.getElementById('transactionForm').reset();
 
     // 預設時間 = 現在（本地時區）
@@ -239,6 +299,8 @@ const UITransaction = {
     this.editingId = tx._id;
     this.editingSourceAccountId = tx.from_account_id;
     document.getElementById('transactionModalTitle').textContent = '編輯交易';
+    document.getElementById('btnDeleteTransaction').hidden = false;
+    this.markSelected(tx._id);
 
     this._fillCategories(categories);
     this._fillPayees(payees);
@@ -400,10 +462,11 @@ const UITransaction = {
 
   closeModal(id) {
     const modal = document.getElementById(id);
+    if (id === 'transactionModal') this.markSelected(null);
     if (modal) {
       modal.classList.remove('active');
       // 等動畫結束再隱藏
-      setTimeout(() => { modal.hidden = true; }, 200);
+      setTimeout(() => { if (!modal.classList.contains('active')) modal.hidden = true; }, 200);
     }
   },
 
