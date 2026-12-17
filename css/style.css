@@ -484,6 +484,52 @@ body {
   background: #fff; color: var(--text);
   font: inherit; padding: 1px 4px;
 }
+.batch-grid td.cell-combo { position: relative; padding-right: 20px; }
+.batch-grid td.cell-combo::after {
+  content: '▾';
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  color: #9AA4B2; font-size: 12px; pointer-events: none;
+  opacity: 0; transition: opacity .1s;
+}
+.batch-grid tr:hover td.cell-combo::after,
+.batch-grid td.cell-combo.cell-anchor::after,
+.batch-grid td.cell-combo:has(.cell-editor)::after { opacity: 1; }
+.batch-grid td.cell-combo:has(.cell-editor)::after { color: #1F6FEB; }
+.batch-grid td.cell-combo { cursor: pointer; }
+
+/* 下拉清單（combobox listbox） */
+.batch-combo {
+  position: fixed; z-index: 400;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid #C9D3DF;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 4px 0;
+  font-size: 13px;
+}
+.batch-combo-option {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.batch-combo-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.batch-combo-hint { flex: 0 1 auto; color: var(--text-sec); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.batch-combo-option:hover { background: #F1F5F9; }
+.batch-combo-option.is-active { background: var(--primary-50); }
+.batch-combo-option.is-current .batch-combo-label { font-weight: 600; color: var(--primary); }
+.batch-combo-option.is-current::after { content: '✓'; flex: none; color: var(--primary); }
+.batch-combo-clear { color: var(--text-sec); font-style: italic; }
+.batch-combo-create { color: var(--primary); font-weight: 600; border-top: 1px solid #EEF1F5; }
+.batch-combo-header {
+  padding: 6px 10px 2px;
+  color: #8A94A3; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+}
+.batch-combo-header:not(:first-child) { border-top: 1px solid #EEF1F5; margin-top: 4px; }
+.batch-combo-empty { padding: 8px 10px; color: var(--error); font-size: 12px; }
+.batch-combo mark { background: #FFE58F; color: inherit; border-radius: 2px; }
+
 .batch-new-separator td {
   height: 30px;
   background: #E9EEF5;

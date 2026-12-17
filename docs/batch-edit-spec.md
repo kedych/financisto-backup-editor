@@ -191,8 +191,15 @@ UIBatchEdit = {
 ### 2.5 儲存格編輯行為
 
 - **單擊**儲存格：選取該格（`sel` 設為單格）。**雙擊或按 Enter / F2 或直接輸入字元**：開啟編輯器。
-- 編輯器實作：在該 `<td>` 內插入一個 `<input type="text">`（`status` 與 `category`、`payee`、`transfer`
-  也用 text input，但掛 `<datalist>` 提供自動完成選項；`status` 的 datalist 為五個代碼）。
+  下拉欄位（`category`、`payee`、`transfer`、`status`）**單擊即開啟編輯器並展開清單**；Alt+↓ 亦可開啟。
+- 編輯器實作：在該 `<td>` 內插入一個 `<input type="text">`。下拉欄位改用自製 combobox
+  （WAI-ARIA APG editable combobox with list autocomplete，共用一個浮動 `#batchCombo` listbox，取代原本的 `<datalist>`）：
+  - 開啟時列出**全部**選項，目前值反白並捲到可見處；選項多於 8 個時，上方另列本帳本最常用的 5 個。
+  - 使用者開始輸入後才篩選（不分大小寫「包含」比對，分類也比對上層路徑），並標示符合文字。
+  - ↑↓ / PageUp / PageDown 移動反白；Enter / Tab 採用反白項（僅在有輸入或用方向鍵挑選過時）；Esc 取消。
+  - 有原值時清單最上方提供「（清除）」；`payee` 輸入不存在的名稱時提供「＋ 新增收款人」；
+    `category` / `transfer` 輸入不存在的值時顯示「找不到」，仍由驗證標示錯誤。
+  - 在編輯器中貼上含 Tab / 換行的內容時，改交給網格貼上處理。
 - **Enter**：提交編輯，選取移到下一列同欄。**Tab / Shift+Tab**：提交，左右移動。
   **Esc**：取消編輯還原原值。**編輯器失焦**：提交。
 - 未在編輯狀態時：**方向鍵**移動選取；**Shift+方向鍵 / Shift+點擊**擴展範圍選取；
@@ -312,12 +319,6 @@ UIBatchEdit = {
   <div id="batchGridWrap" class="batch-grid-wrap" tabindex="0">
     <table id="batchGrid" class="batch-grid"></table>
   </div>
-  <datalist id="batchDlCategory"></datalist>
-  <datalist id="batchDlPayee"></datalist>
-  <datalist id="batchDlAccount"></datalist>
-  <datalist id="batchDlStatus">
-    <option value="UR"><option value="PN"><option value="CL"><option value="RC"><option value="RS">
-  </datalist>
 </div>
 ```
 

@@ -41,11 +41,14 @@ const UIBatchEdit = {
     { key: 'date', title: '日期時間', width: '150px' },
     { key: 'amount', title: '金額', width: '110px' },
     { key: 'note', title: '備註', width: '' },
-    { key: 'category', title: '分類', width: '140px' },
-    { key: 'payee', title: '收款人', width: '120px' },
-    { key: 'transfer', title: '轉帳帳本', width: '150px' },
-    { key: 'status', title: '狀態', width: '70px' }
+    { key: 'category', title: '分類', width: '140px', combo: 'strict' },
+    { key: 'payee', title: '收款人', width: '120px', combo: 'create' },
+    { key: 'transfer', title: '轉帳帳本', width: '150px', combo: 'strict' },
+    { key: 'status', title: '狀態', width: '80px', combo: 'strict' }
   ],
+
+  STATUS_LABELS: { UR: '未核對', PN: '待處理', CL: '已清算', RC: '已核對', RS: '已還原' },
+  COMBO_FREQUENT: 5,
 
   enter(accountId) {
     if (!AppState.backupData || !accountId) return;
@@ -57,7 +60,7 @@ const UIBatchEdit = {
     this.editing = null;
     this._buildMaps();
     this._buildRows();
-    this._fillDatalists();
+    this._buildComboOptions();
     this._bindEvents();
     this._renderGrid();
     this._updateToolbar();
@@ -71,6 +74,7 @@ const UIBatchEdit = {
       if (!ok) return false;
     }
     this._cancelEditor();
+    this._comboClose();
     this.active = false;
     this.accountId = null;
     this.rows = [];
@@ -382,6 +386,7 @@ const UIBatchEdit = {
     if (!row || row.readonly || row.deleted || c < 1 || c > 7) return;
     this._commitEditor();
     this.sel = { r1: r, c1: c, r2: r, c2: c };
+    this._renderSelection();
     this.editing = { r, c };
     const key = this.COLUMNS[c].key;
     this._editorOriginal = row.cells[key];
@@ -391,14 +396,17 @@ const UIBatchEdit = {
     input.type = 'text';
     input.className = 'cell-editor';
     input.value = initialValue === undefined ? row.cells[key] : initialValue;
-    const lists = { category: 'batchDlCategory', payee: 'batchDlPayee', transfer: 'batchDlAccount', status: 'batchDlStatus' };
-    if (lists[key]) input.setAttribute('list', lists[key]);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
     cell.textContent = '';
     cell.appendChild(input);
+    if (this.COLUMNS[c].combo) this._comboOpen(input, key, initialValue !== undefined);
     input.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.preventDefault(); this._cancelEditor(); }
-      else if (event.key === 'Enter') { event.preventDefault(); this._commitEditor(); this._moveSel(1, 0, false); }
-      else if (event.key === 'Tab') { event.preventDefault(); const direction = event.shiftKey ? -1 : 1; this._commitEditor(); this._moveSel(0, direction, false); }
+      if (this.combo && this._comboKeydown(event)) return;
+      const wrap = document.getElementById('batchGridWrap');
+      if (event.key === 'Escape') { event.preventDefault(); this._cancelEditor(); wrap.focus(); }
+      else if (event.key === 'Enter') { event.preventDefault(); this._commitEditor(); this._moveSel(1, 0, false); wrap.focus(); }
+      else if (event.key === 'Tab') { event.preventDefault(); const direction = event.shiftKey ? -1 : 1; this._commitEditor(); this._moveSel(0, direction, false); wrap.focus(); }
     });
     input.addEventListener('blur', () => this._commitEditor());
     input.focus();
@@ -406,6 +414,7 @@ const UIBatchEdit = {
   },
 
   _commitEditor() {
+    this._comboClose();
     if (!this.editing) return;
     const { r, c } = this.editing;
     const input = document.querySelector(`#batchGrid td[data-r="${r}"][data-c="${c}"] .cell-editor`);
@@ -423,6 +432,7 @@ const UIBatchEdit = {
   },
 
   _cancelEditor() {
+    this._comboClose();
     if (!this.editing) return;
     this.editing = null;
     this._renderGrid();
@@ -531,6 +541,7 @@ const UIBatchEdit = {
     UI.toast(this.MSG.applied(diff.adds.length, diff.mods.length, diff.dels.length), 'success');
     this._buildMaps();
     this._buildRows();
+    this._buildComboOptions();
     this.undoStack = [];
     this.redoStack = [];
     this.sel = { r1: 0, c1: 1, r2: 0, c2: 1 };
@@ -694,6 +705,7 @@ const UIBatchEdit = {
         }
       } else {
         td.textContent = row.cells[key];
+        if (this.COLUMNS[c].combo && !row.readonly && !row.deleted) td.classList.add('cell-combo');
         if (row.errors[key]) { td.classList.add('cell-error'); td.title = row.errors[key]; }
         if (row.txId !== null && row.cells[key] !== row.original[key]) td.classList.add('cell-dirty');
         if (key === 'amount') {
@@ -731,19 +743,258 @@ const UIBatchEdit = {
     apply.title = errors > 0 ? `請先修正 ${errors} 個錯誤` : '';
   },
 
-  _fillDatalists() {
-    const fill = (id, values) => {
-      const list = document.getElementById(id);
-      list.innerHTML = '';
-      for (const value of values) {
-        const option = document.createElement('option');
-        option.value = value;
-        list.appendChild(option);
+  // ── 下拉選單（combobox，參考 WAI-ARIA APG「editable combobox with list autocomplete」）──
+
+  _categoryPaths() {
+    const categories = (AppState.backupData.tables.category || []).filter(item => parseInt(item._id || '0') > 0);
+    const tree = buildCategoryTree(categories);
+    const stack = [];
+    return tree.map(cat => {
+      stack.length = cat.depth;
+      stack.push(cat.title || `#${cat._id}`);
+      return { title: String(cat.title || ''), path: stack.join(' › '), depth: cat.depth };
+    });
+  },
+
+  _buildComboOptions() {
+    const freq = { category: new Map(), payee: new Map(), transfer: new Map(), status: new Map() };
+    for (const row of this.rows) {
+      if (row.txId === null) continue;
+      for (const key of Object.keys(freq)) {
+        const value = row.original[key];
+        if (value) freq[key].set(value, (freq[key].get(value) || 0) + 1);
       }
+    }
+    const withFreq = (key, items) => items.map(item => ({ ...item, freq: freq[key].get(item.value) || 0 }));
+    const seenCategory = new Set();
+    const categories = [];
+    for (const cat of this._categoryPaths()) {
+      if (seenCategory.has(cat.title)) continue;
+      seenCategory.add(cat.title);
+      categories.push({ value: cat.title, label: cat.title, hint: cat.depth > 0 ? cat.path : '', search: cat.path, depth: cat.depth });
+    }
+    const byTitle = (a, b) => a.label.localeCompare(b.label, 'zh-Hant');
+    const payees = [...this._maps.payees.keys()].filter(Boolean).map(title => ({ value: title, label: title })).sort(byTitle);
+    const current = this._maps.accountById.get(this.accountId);
+    const accounts = [...this._maps.accounts.entries()]
+      .filter(([title, items]) => title && items.some(item => String(item._id) !== this.accountId &&
+        String(item.currency_id) === String(current && current.currency_id) && item.is_active !== '0'))
+      .map(([title]) => ({ value: title, label: title }));
+    const statuses = Object.entries(this.STATUS_LABELS).map(([code, label]) => ({ value: code, label: code, hint: label }));
+    this._comboOptions = {
+      category: withFreq('category', categories),
+      payee: withFreq('payee', payees),
+      transfer: withFreq('transfer', accounts),
+      status: withFreq('status', statuses)
     };
-    fill('batchDlCategory', [...this._maps.categories.keys()]);
-    fill('batchDlPayee', [...this._maps.payees.keys()]);
-    fill('batchDlAccount', [...this._maps.accounts.keys()]);
+  },
+
+  _comboEl() {
+    let el = document.getElementById('batchCombo');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'batchCombo';
+      el.className = 'batch-combo';
+      el.setAttribute('role', 'listbox');
+      el.hidden = true;
+      // 按住清單時不要讓輸入框失焦（避免 blur 先觸發 commit）
+      el.addEventListener('mousedown', event => event.preventDefault());
+      el.addEventListener('click', event => {
+        const item = event.target.closest('[data-index]');
+        if (!item || !this.combo) return;
+        this._comboChoose(Number(item.dataset.index));
+        this._commitEditor();
+        document.getElementById('batchGridWrap').focus();
+      });
+      document.body.appendChild(el);
+      const reposition = () => { if (this.combo) this._comboPosition(); };
+      document.getElementById('batchGridWrap').addEventListener('scroll', reposition, { passive: true });
+      window.addEventListener('resize', reposition);
+    }
+    return el;
+  },
+
+  _comboOpen(input, key, typed) {
+    const el = this._comboEl();
+    this.combo = { input, key, mode: this.COLUMNS.find(col => col.key === key).combo, query: typed ? input.value : '', filtering: !!typed, items: [], active: -1, navigated: false };
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', 'batchCombo');
+    input.addEventListener('input', () => {
+      if (!this.combo) return;
+      this.combo.filtering = true;
+      this.combo.navigated = false;
+      this.combo.query = input.value;
+      this._comboRender();
+    });
+    input.addEventListener('paste', event => {
+      const text = event.clipboardData.getData('text/plain');
+      if (!/[\t\r\n]/.test(text)) return;
+      // 多格內容：交給網格貼上
+      event.preventDefault();
+      this._cancelEditor();
+      this._handlePaste(event);
+    });
+    el.hidden = false;
+    this._comboRender();
+    this._comboPosition();
+  },
+
+  _comboClose() {
+    if (!this.combo) return;
+    this.combo.input.setAttribute('aria-expanded', 'false');
+    this.combo = null;
+    const el = document.getElementById('batchCombo');
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+  },
+
+  _comboItems() {
+    const { key, mode, query, filtering } = this.combo;
+    const options = (this._comboOptions && this._comboOptions[key]) || [];
+    const current = String(this.combo.input.value || '').trim();
+    const items = [];
+    if (!filtering) {
+      // 打開時列出全部；常用的放最上面
+      if (this._editorOriginal) items.push({ kind: 'clear', value: '', label: '（清除）' });
+      const frequent = key === 'status' ? [] : options.filter(opt => opt.freq > 0).sort((a, b) => b.freq - a.freq).slice(0, this.COMBO_FREQUENT);
+      if (frequent.length && options.length > 8) {
+        items.push({ kind: 'header', label: '常用' });
+        frequent.forEach(opt => items.push({ kind: 'option', ...opt, flat: true }));
+        items.push({ kind: 'header', label: '全部' });
+      }
+      options.forEach(opt => items.push({ kind: 'option', ...opt }));
+    } else {
+      const q = query.trim().toLowerCase();
+      const matches = options
+        .filter(opt => !q || opt.label.toLowerCase().includes(q) || (opt.search || '').toLowerCase().includes(q) || (opt.hint || '').toLowerCase().includes(q))
+        .map(opt => ({ opt, rank: opt.label.toLowerCase() === q ? 0 : opt.label.toLowerCase().startsWith(q) ? 1 : opt.label.toLowerCase().includes(q) ? 2 : 3 }))
+        .sort((a, b) => a.rank - b.rank || b.opt.freq - a.opt.freq);
+      matches.forEach(({ opt }) => items.push({ kind: 'option', ...opt, flat: true }));
+      const exact = options.some(opt => opt.label === current || opt.value === current);
+      if (current && !exact) {
+        if (mode === 'create') items.push({ kind: 'create', value: current, label: `＋ 新增收款人「${current}」` });
+        else if (!matches.length) items.push({ kind: 'empty', label: `找不到「${current}」` });
+      }
+    }
+    return items;
+  },
+
+  _comboRender() {
+    const el = this._comboEl();
+    const combo = this.combo;
+    combo.items = this._comboItems();
+    const selectable = combo.items.map((item, index) => ['option', 'clear', 'create'].includes(item.kind) ? index : -1).filter(index => index >= 0);
+    // 預設反白：篩選時取第一個結果；未篩選時取目前的值
+    if (combo.filtering) combo.active = selectable.find(index => combo.items[index].kind !== 'clear') ?? -1;
+    else {
+      const value = String(this._editorOriginal || '');
+      combo.active = combo.items.findIndex(item => item.kind === 'option' && !item.flat && item.value === value);
+      if (combo.active < 0) combo.active = combo.items.findIndex(item => item.kind === 'option' && item.value === value);
+    }
+    const q = combo.filtering ? combo.query.trim() : '';
+    const mark = text => {
+      const fragment = document.createDocumentFragment();
+      const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+      if (at < 0) { fragment.append(text); return fragment; }
+      const strong = document.createElement('mark');
+      strong.textContent = text.slice(at, at + q.length);
+      fragment.append(text.slice(0, at), strong, text.slice(at + q.length));
+      return fragment;
+    };
+    el.innerHTML = '';
+    combo.items.forEach((item, index) => {
+      const div = document.createElement('div');
+      if (item.kind === 'header' || item.kind === 'empty') {
+        div.className = `batch-combo-${item.kind}`;
+        div.textContent = item.label;
+        el.appendChild(div);
+        return;
+      }
+      div.className = `batch-combo-option batch-combo-${item.kind}`;
+      div.id = `batchComboOpt${index}`;
+      div.dataset.index = String(index);
+      div.setAttribute('role', 'option');
+      if (item.kind === 'option' && item.value === this._editorOriginal) { div.classList.add('is-current'); div.setAttribute('aria-selected', 'true'); }
+      if (item.kind === 'option' && !item.flat && item.depth) div.style.paddingLeft = `${10 + item.depth * 14}px`;
+      const label = document.createElement('span');
+      label.className = 'batch-combo-label';
+      label.appendChild(mark(item.label));
+      div.appendChild(label);
+      const hint = item.kind === 'option' && item.hint && (item.flat || combo.key === 'status') ? item.hint : '';
+      if (hint) {
+        const small = document.createElement('span');
+        small.className = 'batch-combo-hint';
+        small.appendChild(mark(hint));
+        div.appendChild(small);
+      }
+      el.appendChild(div);
+    });
+    this._comboHighlight();
+  },
+
+  _comboHighlight() {
+    const el = document.getElementById('batchCombo');
+    const combo = this.combo;
+    el.querySelectorAll('.is-active').forEach(node => node.classList.remove('is-active'));
+    const node = combo.active >= 0 ? document.getElementById(`batchComboOpt${combo.active}`) : null;
+    if (node) {
+      node.classList.add('is-active');
+      combo.input.setAttribute('aria-activedescendant', node.id);
+      const top = node.offsetTop;
+      if (top < el.scrollTop) el.scrollTop = top - 28;
+      else if (top + node.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + node.offsetHeight - el.clientHeight + (combo.navigated ? 0 : el.clientHeight / 2);
+    } else combo.input.removeAttribute('aria-activedescendant');
+  },
+
+  _comboPosition() {
+    const el = document.getElementById('batchCombo');
+    const rect = this.combo.input.closest('td').getBoundingClientRect();
+    const width = Math.max(rect.width, 220);
+    const below = window.innerHeight - rect.bottom - 8;
+    const above = rect.top - 8;
+    const maxHeight = Math.min(320, Math.max(below, above));
+    el.style.width = `${width}px`;
+    el.style.maxHeight = `${maxHeight}px`;
+    el.style.left = `${Math.min(rect.left, window.innerWidth - width - 8)}px`;
+    if (below >= Math.min(320, el.scrollHeight) || below >= above) { el.style.top = `${rect.bottom + 2}px`; el.style.bottom = ''; }
+    else { el.style.top = ''; el.style.bottom = `${window.innerHeight - rect.top + 2}px`; }
+  },
+
+  _comboMove(step) {
+    const combo = this.combo;
+    const selectable = combo.items.map((item, index) => ['option', 'clear', 'create'].includes(item.kind) ? index : -1).filter(index => index >= 0);
+    if (!selectable.length) return;
+    let pos = selectable.indexOf(combo.active);
+    if (step === Infinity) pos = selectable.length - 1;
+    else if (step === -Infinity) pos = 0;
+    else pos = pos < 0 ? (step > 0 ? 0 : selectable.length - 1) : Math.max(0, Math.min(selectable.length - 1, pos + step));
+    combo.active = selectable[pos];
+    combo.navigated = true;
+    this._comboHighlight();
+  },
+
+  _comboChoose(index) {
+    const item = this.combo && this.combo.items[index];
+    if (!item || !['option', 'clear', 'create'].includes(item.kind)) return false;
+    this.combo.input.value = item.value;
+    return true;
+  },
+
+  /** 回傳 true 表示事件已處理 */
+  _comboKeydown(event) {
+    const combo = this.combo;
+    if (event.key === 'ArrowDown' && event.altKey) { event.preventDefault(); return true; }
+    if (event.key === 'ArrowDown') { event.preventDefault(); this._comboMove(1); return true; }
+    if (event.key === 'ArrowUp') { event.preventDefault(); this._comboMove(-1); return true; }
+    if (event.key === 'PageDown') { event.preventDefault(); this._comboMove(8); return true; }
+    if (event.key === 'PageUp') { event.preventDefault(); this._comboMove(-8); return true; }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      // 有打字或用方向鍵挑選過才採用反白項目；否則保留原值
+      if ((combo.filtering || combo.navigated) && combo.active >= 0) this._comboChoose(combo.active);
+      return false;
+    }
+    return false;
   },
 
   _bindEvents() {
@@ -758,14 +1009,34 @@ const UIBatchEdit = {
       const c = Number(cell.dataset.c);
       if (event.target.closest('.btn-batch-row-edit')) { App.editTransaction(this.rows[r].txId); return; }
       if (c === 0) return;
+      if (this.editing && this.editing.r === r && this.editing.c === c) return;
       if (event.shiftKey && this.sel) this.sel = { ...this.sel, r2: r, c2: c };
       else this.sel = { r1: r, c1: c, r2: r, c2: c };
       this._renderSelection();
       wrap.focus();
     });
+    // 下拉欄位：單擊（mousedown）就進入編輯並展開清單。用 mousedown 而非 click，
+    // 是為了在前一個編輯框 blur 重繪表格之前處理，避免要點兩下。
+    grid.addEventListener('mousedown', event => {
+      if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey) return;
+      const cell = event.target.closest('td[data-r][data-c]');
+      if (!cell) return;
+      const r = Number(cell.dataset.r);
+      const c = Number(cell.dataset.c);
+      if (!this.COLUMNS[c] || !this.COLUMNS[c].combo) return;
+      if (this.editing && this.editing.r === r && this.editing.c === c) return;
+      const row = this.rows[r];
+      if (!row || row.readonly || row.deleted) return;
+      event.preventDefault();
+      this._openEditor(r, c);
+    });
     grid.addEventListener('dblclick', event => {
       const cell = event.target.closest('td[data-r][data-c]');
-      if (cell) this._openEditor(Number(cell.dataset.r), Number(cell.dataset.c));
+      if (!cell) return;
+      const r = Number(cell.dataset.r);
+      const c = Number(cell.dataset.c);
+      if (this.editing && this.editing.r === r && this.editing.c === c) return;
+      this._openEditor(r, c);
     });
     wrap.addEventListener('paste', event => this._handlePaste(event));
     wrap.addEventListener('keydown', event => {
@@ -775,9 +1046,9 @@ const UIBatchEdit = {
       if (ctrl && event.key.toLowerCase() === 'z') { event.preventDefault(); this._undo(); return; }
       if (ctrl && event.key.toLowerCase() === 'y') { event.preventDefault(); this._redo(); return; }
       const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-      if (moves[event.key]) { event.preventDefault(); this._moveSel(...moves[event.key], event.shiftKey); }
+      if (moves[event.key] && !event.altKey) { event.preventDefault(); this._moveSel(...moves[event.key], event.shiftKey); }
       else if (event.key === 'Tab') { event.preventDefault(); this._moveSel(0, event.shiftKey ? -1 : 1, false); }
-      else if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); this._openEditor(this.sel.r2, this.sel.c2); }
+      else if (event.key === 'Enter' || event.key === 'F2' || (event.altKey && event.key === 'ArrowDown')) { event.preventDefault(); this._openEditor(this.sel.r2, this.sel.c2); }
       else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); this._clearSelectedCells(); }
       else if (!ctrl && !event.altKey && event.key.length === 1) { event.preventDefault(); this._openEditor(this.sel.r2, this.sel.c2, event.key); }
     });
@@ -843,4 +1114,4 @@ const UIBatchEdit = {
     test('date round trip', this._parseDate(this._formatDate(minute)) === minute);
     return { pass, fail, messages };
   }
-};
+};
