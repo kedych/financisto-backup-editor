@@ -206,6 +206,15 @@ body.is-dragging::after {
   font-size: 20px; font-weight: 600; pointer-events: none;
 }
 
+.welcome-about { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--border); }
+.welcome-about h2 { font-size: 13px; font-weight: 600; color: var(--text-sec); margin-bottom: 8px; }
+.welcome-about p { font-size: 13px; color: var(--text-sec); line-height: 1.7; }
+.welcome-about p + p { margin-top: 8px; }
+.welcome-about code { font-size: 12px; background: var(--surface-3); padding: 0 4px; border-radius: 4px; }
+.welcome-footer { display: flex; justify-content: center; gap: 10px; margin-top: 20px; font-size: 13px; color: var(--text-muted); }
+.welcome-footer a { color: var(--text-sec); }
+.welcome-footer a:hover { color: var(--primary); }
+
 /* ============================================================
    主畫面版面
    ============================================================ */

@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Financisto Backup Editor</title>
+  <meta name="description" content="Financisto Backup Editor：在瀏覽器中開啟、編輯 Financisto 記帳備份檔並查看統計報表，資料只在你的瀏覽器處理。">
   <!-- ?v= 為快取版本號：每次更新 css/js 時一併調整，避免瀏覽器沿用舊檔 -->
-  <link rel="stylesheet" href="css/style.css?v=20261217c">
+  <link rel="stylesheet" href="css/style.css?v=20261217d">
   <!-- pako：瀏覽器端 GZip 解壓縮/壓縮 -->
   <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 </head>
@@ -96,6 +97,16 @@
       <h2>最近開啟（Google Drive）</h2>
       <div id="recentList" class="recent-list"></div>
     </section>
+    <section class="welcome-about" aria-labelledby="aboutTitle">
+      <h2 id="aboutTitle">關於本工具 · About</h2>
+      <p>Financisto Backup Editor 是免費的網頁工具，用來開啟 Android 記帳 App「Financisto」的 <code>.backup</code> 備份檔：在瀏覽器裡新增、修改、批次編輯交易，查看依期間、分類、收款人等統計報表與餘額趨勢，完成後匯出成新的備份檔，再回到 Financisto 還原。登入 Google 只用於從 Google Drive 開啟與匯出你的備份檔；所有資料都只在你的瀏覽器處理。</p>
+      <p lang="en">Financisto Backup Editor is a free web tool for the <code>.backup</code> files of the Android finance app Financisto. Open a backup in your browser, add, edit or bulk-edit transactions, view reports by period, category and payee plus balance trends, then export a new backup and restore it in Financisto. Google sign-in is used only to open and export your backup files on Google Drive; all data is processed locally in your browser.</p>
+    </section>
+    <footer class="welcome-footer">
+      <a href="privacy.html">隱私權政策 Privacy Policy</a>
+      <span aria-hidden="true">·</span>
+      <a href="mailto:kedych@gmail.com">聯絡 Contact</a>
+    </footer>
   </div>
 </main>
 
@@ -373,14 +384,14 @@
 <input type="file" id="localUploadInput" accept=".backup" hidden>
 
 <!-- Scripts（順序：icons → parser → drive → ui → app） -->
-<script src="js/icons.js?v=20261217c"></script>
-<script src="js/backup-parser.js?v=20261217c"></script>
-<script src="js/google-drive.js?v=20261217c"></script>
-<script src="js/ui-tabs.js?v=20261217c"></script>
-<script src="js/ui-transaction.js?v=20261217c"></script>
-<script src="js/ui-batch-edit.js?v=20261217c"></script>
-<script src="js/ui-reports.js?v=20261217c"></script>
-<script src="js/app.js?v=20261217c"></script>
+<script src="js/icons.js?v=20261217d"></script>
+<script src="js/backup-parser.js?v=20261217d"></script>
+<script src="js/google-drive.js?v=20261217d"></script>
+<script src="js/ui-tabs.js?v=20261217d"></script>
+<script src="js/ui-transaction.js?v=20261217d"></script>
+<script src="js/ui-batch-edit.js?v=20261217d"></script>
+<script src="js/ui-reports.js?v=20261217d"></script>
+<script src="js/app.js?v=20261217d"></script>
 
 </body>
 </html>
