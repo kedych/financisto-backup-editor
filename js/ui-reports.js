@@ -270,7 +270,7 @@ const UIReports = {
       }
       parts.push(`
         <select id="rpMonths" class="select-pill" aria-label="期間長度">
-          ${[3, 6, 9, 12, 24, 36].map(n => `<option value="${n}" ${s.months === n ? 'selected' : ''}>${n === 6 ? '最近半年' : n === 12 ? '最近一年' : `最近 ${n} 個月`}</option>`).join('')}
+          ${[3, 6, 9, 12, 24, 36, 48, 60, 0].map(n => `<option value="${n}" ${s.months === n ? 'selected' : ''}>${n === 0 ? '全部（從第一筆交易起）' : n === 6 ? '最近半年' : n === 12 ? '最近一年' : `最近 ${n} 個月`}</option>`).join('')}
         </select>
         <label class="rp-end">截至 <input id="rpEnd" type="month" class="input-sm" value="${s.endMonth || this._monthKey(new Date())}" aria-label="結束月份"></label>`);
     }
@@ -550,8 +550,20 @@ const UIReports = {
   _months() {
     const s = this.state;
     const [ey, em] = (s.endMonth || this._monthKey(new Date())).split('-').map(Number);
+    let count = s.months;
+    if (!count) {
+      // 全部：從最早一筆交易的月份到結束月份
+      let first = Infinity;
+      for (const tx of AppState.backupData.tables.transactions || []) {
+        if (this._isSet(tx.is_template)) continue;
+        const dt = this._int(tx.datetime);
+        if (dt > 0 && dt < first) first = dt;
+      }
+      const f = isFinite(first) ? new Date(first) : new Date(ey, em - 1, 1);
+      count = Math.max(1, (ey - f.getFullYear()) * 12 + (em - 1 - f.getMonth()) + 1);
+    }
     const list = [];
-    for (let i = s.months - 1; i >= 0; i--) {
+    for (let i = count - 1; i >= 0; i--) {
       const start = new Date(ey, em - 1 - i, 1);
       list.push({ key: this._monthKey(start), from: start.getTime(), to: new Date(ey, em - i, 1).getTime(), label: `${start.getFullYear()}/${String(start.getMonth() + 1).padStart(2, '0')}` });
     }
@@ -693,7 +705,7 @@ const UIReports = {
         <line class="mean" x1="${L}" x2="${W - R}" y1="${y(mean)}" y2="${y(mean)}"/>
         <text class="mean-label" x="${L + 6}" y="${y(mean) - 6}" text-anchor="start">平均 ${short(mean)}</text>
         <path class="series" d="${path}"/>
-        ${points.map((p, i) => `<circle class="dot ${p.value < 0 ? 'neg' : ''}" cx="${x(i)}" cy="${y(p.value)}" r="4"/>`).join('')}
+        ${points.length > 60 ? '' : points.map((p, i) => `<circle class="dot ${p.value < 0 ? 'neg' : ''}" cx="${x(i)}" cy="${y(p.value)}" r="4"/>`).join('')}
         ${points.map((p, i) => `<rect class="hit ${clickable ? 'clickable' : ''}" ${clickable ? `data-point="${p.key}"` : ''} x="${Math.max(L - 10, x(i) - colW / 2)}" y="${T}" width="${Math.min(colW, W - R - x(i) + colW / 2)}" height="${H - T - B}"><title>${p.label}：${this._sym(cur)} ${this._money(p.value, cur)}${clickable ? `（${p.rows.length} 筆，點一下看明細）` : ''}</title></rect>`).join('')}
       </svg>`;
   },
