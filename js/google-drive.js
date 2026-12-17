@@ -5,7 +5,7 @@
 
 console.log('📄 google-drive.js 已加載');
 
-const GOOGLE_CLIENT_ID = '948223165361-kpkg4fk8a4j4fu1e19110su21auo45nn.apps.googleusercontent.com'; // 在 Google Cloud Console 設定
+const GOOGLE_CLIENT_ID = '920449752056-g2mo19qh2u249raaidpqo28032809r1s.apps.googleusercontent.com'; // 在 Google Cloud Console 設定
 const SCOPES = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.profile';
 // Financisto（tw.tib.financisto 分支，tiberiusteng/financisto1-holo）上傳備份時使用的 MIME type，
 // 即 Export.BACKUP_MIME_TYPE。「Restore from Google Drive」的查詢條件是
