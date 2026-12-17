@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Financisto Backup Editor</title>
   <!-- ?v= 為快取版本號：每次更新 css/js 時一併調整，避免瀏覽器沿用舊檔 -->
-  <link rel="stylesheet" href="css/style.css?v=20261217">
+  <link rel="stylesheet" href="css/style.css?v=20261217b">
   <!-- pako：瀏覽器端 GZip 解壓縮/壓縮 -->
   <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 </head>
@@ -22,6 +22,10 @@
       <span id="fileMeta" class="brand-file" hidden></span>
     </div>
   </div>
+  <nav id="viewSwitch" class="segmented view-switch" aria-label="檢視" hidden>
+    <button class="seg-btn is-active" data-view="ledger" aria-pressed="true">帳本</button>
+    <button class="seg-btn" data-view="reports" aria-pressed="false">報表</button>
+  </nav>
   <span id="dirtyIndicator" class="status-chip" hidden>
     <span class="status-dot"></span><span id="dirtyText">有未匯出的變更</span>
   </span>
@@ -114,6 +118,9 @@
     <nav id="tabBar" class="account-nav"></nav>
     <button id="btnAddAccount" class="btn btn-dashed"><span data-icon="plus" aria-hidden="true"></span>新增帳本</button>
   </aside>
+
+  <div id="sidebarResizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
+       aria-label="調整帳本欄寬度（拖曳、方向鍵；按兩下還原）" tabindex="0" title="拖曳調整寬度，按兩下還原"></div>
 
   <!-- 右側：帳本內容 -->
   <section class="account-panel">
@@ -243,6 +250,9 @@
       </aside>
     </div>
   </section>
+  <!-- 報表 -->
+  <section id="reportsView" class="reports-view" aria-label="統計報表" hidden></section>
+
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
@@ -363,13 +373,14 @@
 <input type="file" id="localUploadInput" accept=".backup" hidden>
 
 <!-- Scripts（順序：icons → parser → drive → ui → app） -->
-<script src="js/icons.js?v=20261217"></script>
-<script src="js/backup-parser.js?v=20261217"></script>
-<script src="js/google-drive.js?v=20261217"></script>
-<script src="js/ui-tabs.js?v=20261217"></script>
-<script src="js/ui-transaction.js?v=20261217"></script>
-<script src="js/ui-batch-edit.js?v=20261217"></script>
-<script src="js/app.js?v=20261217"></script>
+<script src="js/icons.js?v=20261217b"></script>
+<script src="js/backup-parser.js?v=20261217b"></script>
+<script src="js/google-drive.js?v=20261217b"></script>
+<script src="js/ui-tabs.js?v=20261217b"></script>
+<script src="js/ui-transaction.js?v=20261217b"></script>
+<script src="js/ui-batch-edit.js?v=20261217b"></script>
+<script src="js/ui-reports.js?v=20261217b"></script>
+<script src="js/app.js?v=20261217b"></script>
 
 </body>
 </html>

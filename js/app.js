@@ -23,6 +23,8 @@ const AppState = {
   accountQuery:     '',     // 側邊欄搜尋字
   collapsedGroups:  new Set(),
   txFilters:        { query: '', period: 'all', kind: 'all' },
+  view:             'ledger', // 'ledger' 帳本 | 'reports' 報表
+  sidebarW:         null,     // 使用者拖曳設定的帳本側欄寬度（px）
   baseline:         null    // 載入時的交易快照（_id → JSON），用於計算未匯出的變更
 };
 
@@ -36,13 +38,15 @@ const Prefs = {
       AppState.showSortNum = !!p.showSortNum;
       AppState.hideZero = !!p.hideZero;
       AppState.collapsedGroups = new Set(p.collapsedGroups || []);
+      if (p.sidebarW) App._setSidebarWidth(p.sidebarW, false);
     } catch (_) { /* ignore */ }
   },
   save() {
     try {
       localStorage.setItem(this.KEY, JSON.stringify({
         sortDir: AppState.sortDir, showSortNum: AppState.showSortNum,
-        hideZero: AppState.hideZero, collapsedGroups: [...AppState.collapsedGroups]
+        hideZero: AppState.hideZero, collapsedGroups: [...AppState.collapsedGroups],
+        sidebarW: AppState.sidebarW
       }));
     } catch (_) { /* ignore */ }
   },
@@ -163,6 +167,13 @@ const App = {
     $('btnAddTransaction').addEventListener('click', () => this.openAddTransactionModal());
     $('btnBatchEdit').addEventListener('click', () => { if (!UIBatchEdit.active) this.toggleBatchEdit(); });
     $('btnModeBrowse').addEventListener('click', () => { if (UIBatchEdit.active) this.toggleBatchEdit(); });
+
+    // 帳本 / 報表 切換
+    document.querySelectorAll('#viewSwitch [data-view]').forEach(btn =>
+      btn.addEventListener('click', () => this.setView(btn.dataset.view)));
+
+    // 帳本側欄寬度拖曳
+    this._bindSidebarResizer();
 
     // 刪除交易（面板內）
     $('btnDeleteTransaction').addEventListener('click', async () => {
@@ -599,6 +610,106 @@ const App = {
     if (!UIBatchEdit.active) this._renderAccountPanel();
   },
 
+  // ── 帳本 / 報表 切換 ───────────────────────────────────────────────────────
+
+  async setView(view) {
+    if (view === AppState.view) return;
+    if (view === 'reports' && !(await this._guardBatchLeave())) return;
+    if (view === 'reports') UITransaction.closeModal('transactionModal');
+    AppState.view = view;
+    this._applyView();
+  },
+
+  _applyView() {
+    const reports = AppState.view === 'reports';
+    document.querySelector('.sidebar').hidden = reports;
+    document.getElementById('sidebarResizer').hidden = reports;
+    document.querySelector('.account-panel').hidden = reports;
+    document.getElementById('reportsView').hidden = !reports;
+    document.querySelectorAll('#viewSwitch [data-view]').forEach(btn => {
+      const on = btn.dataset.view === AppState.view;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    if (reports) UIReports.render();
+    else { this._renderTabBar(); this._renderAccountPanel(); }
+  },
+
+  /** 從報表明細開啟交易：切回帳本、選到該交易所在帳本、開啟編輯面板 */
+  async openTransactionFromReport(txId) {
+    const txs = AppState.backupData.tables.transactions || [];
+    let tx = txs.find(t => t._id === txId);
+    if (!tx) return;
+    if (tx.parent_id && tx.parent_id !== '0') tx = txs.find(t => t._id === tx.parent_id) || tx;
+    AppState.view = 'ledger';
+    this._applyView();
+    AppState.txFilters = { query: '', period: 'all', kind: 'all' };
+    await this.switchAccount(tx.from_account_id);
+    this._renderAccountPanel();
+    this.editTransaction(tx._id);
+    const row = document.querySelector(`#transactionList [data-tx-id="${CSS.escape(tx._id)}"]`);
+    if (row) row.scrollIntoView({ block: 'center' });
+  },
+
+  // ── 帳本側欄寬度 ───────────────────────────────────────────────────────────
+
+  SIDEBAR_DEFAULT: 280,
+  _sidebarBounds() { return [200, Math.max(240, Math.min(560, Math.round(window.innerWidth * 0.5)))]; },
+
+  _setSidebarWidth(px, save = true) {
+    const [min, max] = this._sidebarBounds();
+    const w = Math.round(Math.min(max, Math.max(min, px)));
+    AppState.sidebarW = w === this.SIDEBAR_DEFAULT ? null : w;
+    document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+    const handle = document.getElementById('sidebarResizer');
+    if (handle) {
+      handle.setAttribute('aria-valuenow', String(w));
+      handle.setAttribute('aria-valuemin', String(min));
+      handle.setAttribute('aria-valuemax', String(max));
+    }
+    if (save) Prefs.save();
+  },
+
+  _bindSidebarResizer() {
+    const handle = document.getElementById('sidebarResizer');
+    const sidebar = document.querySelector('.sidebar');
+    let dragging = false;
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      handle.setPointerCapture(e.pointerId);
+      document.body.classList.add('is-resizing');
+    });
+    handle.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      this._setSidebarWidth(e.clientX - sidebar.getBoundingClientRect().left, false);
+    });
+    const end = e => {
+      if (!dragging) return;
+      dragging = false;
+      try { handle.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      document.body.classList.remove('is-resizing');
+      Prefs.save();
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('dblclick', () => this._setSidebarWidth(this.SIDEBAR_DEFAULT));
+    handle.addEventListener('keydown', e => {
+      const cur = sidebar.getBoundingClientRect().width;
+      const step = e.shiftKey ? 64 : 16;
+      if (e.key === 'ArrowLeft') this._setSidebarWidth(cur - step);
+      else if (e.key === 'ArrowRight') this._setSidebarWidth(cur + step);
+      else if (e.key === 'Home') this._setSidebarWidth(this.SIDEBAR_DEFAULT);
+      else return;
+      e.preventDefault();
+    });
+    window.addEventListener('resize', () => {
+      if (AppState.sidebarW) this._setSidebarWidth(AppState.sidebarW, false);
+    });
+    this._setSidebarWidth(AppState.sidebarW || this.SIDEBAR_DEFAULT, false);
+  },
+
   /** 依是否在表格編輯模式切換畫面元素 */
   _applyModeUI() {
     const active = UIBatchEdit.active;
@@ -885,10 +996,10 @@ const App = {
     document.getElementById('welcomeScreen').hidden = showMain;
     document.getElementById('mainApp').hidden       = !showMain;
 
+    document.getElementById('viewSwitch').hidden = !showMain;
     if (showMain) {
       this._updateSidebarControls();
-      this._renderTabBar();
-      this._renderAccountPanel();
+      this._applyView();
     } else {
       this._renderRecent();
     }

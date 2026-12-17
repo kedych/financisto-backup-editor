@@ -21,6 +21,7 @@ financisto-backup-editor/
 │   ├── google-drive.js     # Google Drive API v3 + OAuth 2.0
 │   ├── ui-tabs.js          # 帳本分頁 UI
 │   ├── ui-transaction.js   # 交易列表 & 新增/編輯 Modal
+│   ├── ui-reports.js       # 統計報表（依期間/分類/收款人…、期間趨勢、餘額）
 │   └── app.js              # 主程式邏輯 & 狀態管理
 └── README.md               # 本文件
 ```
