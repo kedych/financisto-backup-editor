@@ -23,7 +23,7 @@ const AppState = {
   accountQuery:     '',     // 側邊欄搜尋字
   collapsedGroups:  new Set(),
   txFilters:        { query: '', period: 'all', kind: 'all' },
-  view:             'ledger', // 'ledger' 帳本 | 'reports' 報表
+  view:             'ledger', // 'ledger' 帳本 | 'blotter' 交易 | 'reports' 報表
   sidebarW:         null,     // 使用者拖曳設定的帳本側欄寬度（px）
   baseline:         null    // 載入時的交易快照（_id → JSON），用於計算未匯出的變更
 };
@@ -614,24 +614,28 @@ const App = {
 
   async setView(view) {
     if (view === AppState.view) return;
-    if (view === 'reports' && !(await this._guardBatchLeave())) return;
-    if (view === 'reports') UITransaction.closeModal('transactionModal');
+    if (view !== 'ledger' && !(await this._guardBatchLeave())) return;
+    if (view !== 'ledger') UITransaction.closeModal('transactionModal');
     AppState.view = view;
     this._applyView();
   },
 
   _applyView() {
     const reports = AppState.view === 'reports';
-    document.querySelector('.sidebar').hidden = reports;
-    document.getElementById('sidebarResizer').hidden = reports;
-    document.querySelector('.account-panel').hidden = reports;
+    const blotter = AppState.view === 'blotter';
+    const ledger = !reports && !blotter;
+    document.querySelector('.sidebar').hidden = !ledger;
+    document.getElementById('sidebarResizer').hidden = !ledger;
+    document.querySelector('.account-panel').hidden = !ledger;
     document.getElementById('reportsView').hidden = !reports;
+    document.getElementById('blotterView').hidden = !blotter;
     document.querySelectorAll('#viewSwitch [data-view]').forEach(btn => {
       const on = btn.dataset.view === AppState.view;
       btn.classList.toggle('is-active', on);
       btn.setAttribute('aria-pressed', String(on));
     });
     if (reports) UIReports.render();
+    else if (blotter) UIBlotter.render();
     else { this._renderTabBar(); this._renderAccountPanel(); }
   },
 

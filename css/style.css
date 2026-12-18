@@ -759,6 +759,31 @@ tr.clickable.selected td { background: var(--primary-50); }
 .report-detail th:nth-child(6), .report-detail td:nth-child(6) { width: 140px; }
 
 /* ============================================================
+   交易（所有帳本）
+   ============================================================ */
+.blotter-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 16px; }
+.blotter-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+.blotter-head h2 { font-size: 22px; font-weight: 700; }
+.blotter-total { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.blotter-list { flex: 1; min-height: 0; }
+.bl-col-acc { width: 180px; }
+.bl-col-amt { width: 150px; text-align: right; white-space: nowrap; }
+.bl-col-bal { width: 170px; text-align: right; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.blotter-table th.bl-col-amt, .blotter-table th.bl-col-bal { text-align: right; }
+.bl-date { line-height: 1.35; }
+.bl-date > span { display: block; }
+.bl-time { font-size: 11.5px; color: var(--text-muted); }
+.bl-future { color: #C2410C; font-weight: 600; }
+.bl-acc { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-sec); }
+.bl-transfer-label { display: inline-flex; padding: 1px 8px; border-radius: 999px; background: var(--primary-50); color: var(--transfer-color); font-size: 12px; font-weight: 600; }
+.bl-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-title > * + * { margin-left: 6px; }
+.bl-cat { font-weight: 600; color: var(--text); }
+.bl-payee { color: #0369A1; font-weight: 500; }
+.bl-transfer { color: #B45309; font-weight: 600; }
+.bl-note { color: var(--text-sec); }
+
+/* ============================================================
    響應式
    ============================================================ */
 @media (max-width: 1100px) {
@@ -771,6 +796,8 @@ tr.clickable.selected td { background: var(--primary-50); }
   .main-app { flex-direction: column; }
   .sidebar { width: 100%; max-height: 42vh; border-right: 0; border-bottom: 1px solid var(--border); }
   .sidebar-resizer { display: none; }
+  .blotter-view { padding: 14px 12px; }
+  .bl-col-acc, .bl-col-bal { display: none; }
   .reports-view { flex-direction: column; }
   .report-nav { width: 100%; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--border); }
   .report-main { padding: 14px 12px; overflow: visible; }

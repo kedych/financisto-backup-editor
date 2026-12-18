@@ -6,7 +6,7 @@
   <title>Financisto Backup Editor</title>
   <meta name="description" content="Financisto Backup Editor：在瀏覽器中開啟、編輯 Financisto 記帳備份檔並查看統計報表，資料只在你的瀏覽器處理。">
   <!-- ?v= 為快取版本號：每次更新 css/js 時一併調整，避免瀏覽器沿用舊檔 -->
-  <link rel="stylesheet" href="css/style.css?v=20261218">
+  <link rel="stylesheet" href="css/style.css?v=20261218b">
   <!-- pako：瀏覽器端 GZip 解壓縮/壓縮 -->
   <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 </head>
@@ -25,6 +25,7 @@
   </div>
   <nav id="viewSwitch" class="segmented view-switch" aria-label="檢視" hidden>
     <button class="seg-btn is-active" data-view="ledger" aria-pressed="true">帳本</button>
+    <button class="seg-btn" data-view="blotter" aria-pressed="false">交易</button>
     <button class="seg-btn" data-view="reports" aria-pressed="false">報表</button>
   </nav>
   <span id="dirtyIndicator" class="status-chip" hidden>
@@ -262,6 +263,8 @@
       </aside>
     </div>
   </section>
+  <!-- 交易（所有帳本） -->
+  <section id="blotterView" class="blotter-view" aria-label="所有交易" hidden></section>
   <!-- 報表 -->
   <section id="reportsView" class="reports-view" aria-label="統計報表" hidden></section>
 
@@ -385,14 +388,15 @@
 <input type="file" id="localUploadInput" accept=".backup" hidden>
 
 <!-- Scripts（順序：icons → parser → drive → ui → app） -->
-<script src="js/icons.js?v=20261218"></script>
-<script src="js/backup-parser.js?v=20261218"></script>
-<script src="js/google-drive.js?v=20261218"></script>
-<script src="js/ui-tabs.js?v=20261218"></script>
-<script src="js/ui-transaction.js?v=20261218"></script>
-<script src="js/ui-batch-edit.js?v=20261218"></script>
-<script src="js/ui-reports.js?v=20261218"></script>
-<script src="js/app.js?v=20261218"></script>
+<script src="js/icons.js?v=20261218b"></script>
+<script src="js/backup-parser.js?v=20261218b"></script>
+<script src="js/google-drive.js?v=20261218b"></script>
+<script src="js/ui-tabs.js?v=20261218b"></script>
+<script src="js/ui-transaction.js?v=20261218b"></script>
+<script src="js/ui-batch-edit.js?v=20261218b"></script>
+<script src="js/ui-blotter.js?v=20261218b"></script>
+<script src="js/ui-reports.js?v=20261218b"></script>
+<script src="js/app.js?v=20261218b"></script>
 
 </body>
 </html>
