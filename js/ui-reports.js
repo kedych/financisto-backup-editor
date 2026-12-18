@@ -8,6 +8,11 @@
  *  - 依分類：只列頂層分類並彙總其子分類（nested set left/right），可展開到子分類。
  *  - 期間趨勢（2D）：每月加總，預設最近 6 個月；不含轉帳；統計 最大 / 最小 / 合計 / 平均。
  *  - 帳本餘額 / 總餘額：取每月月底的累計餘額（原 App 的 LAST 聚合）。
+ *  - 帳本「Include into reports」未勾選者不計入報表（同 v_report_* 的條件）：
+ *      from_account_is_include_into_reports = 1
+ *      and (is_transfer != -1 or ifnull(to_account_is_include_into_reports, 1) = 1)
+ *    也就是：每一列以「該列所屬帳本」判斷；轉帳的轉入列另外要求轉出帳本也計入報表。
+ *    帳本 / 期間、帳本餘額 / 期間的帳本清單同樣排除未計入報表的帳本；總餘額只加總計入報表的帳本。
  */
 
 console.log('📄 ui-reports.js 已加載');
@@ -31,7 +36,7 @@ const UIReports = {
     ]},
     { group: '餘額', items: [
       { id: 'accountBalance', label: '帳本餘額 / 期間', desc: '單一帳本每月月底的餘額' },
-      { id: 'totalBalance',   label: '總餘額 / 期間',   desc: '所有帳本換算為預設幣別後，每月月底的總餘額（用最新匯率）' }
+      { id: 'totalBalance',   label: '總餘額 / 期間',   desc: '所有計入報表的帳本換算為預設幣別後，每月月底的總餘額（用最新匯率）' }
     ]}
   ],
 
@@ -100,6 +105,7 @@ const UIReports = {
     const locationMap = new Map((t.locations || t.location || []).map(l => [l._id, l]));
 
     // 報表列（同 v_blotter_for_account_with_splits）
+    const inReports = id => { const a = accMap.get(id); return !a || UITabs.isIncludeIntoReports(a); };
     const rows = [];
     let missingRate = 0;
     const ctx = { accMap, curMap, home, homeId, rates, catMap, children, payeeMap, projectMap, locationMap, rows };
@@ -111,6 +117,8 @@ const UIReports = {
       const sides = [{ accountId: tx.from_account_id, amount: this._int(tx.from_amount), isTransfer: isTransfer ? 1 : 0 }];
       if (isTransfer) sides.push({ accountId: tx.to_account_id, amount: this._int(tx.to_amount), isTransfer: -1 });
       for (const s of sides) {
+        if (!inReports(s.accountId)) continue;
+        if (s.isTransfer === -1 && !inReports(tx.from_account_id)) continue;
         const acc = accMap.get(s.accountId);
         const cur = acc ? acc.currency_id : homeId;
         const home$ = this._convert(ctx, s.amount, cur, homeId, dt);
@@ -121,6 +129,8 @@ const UIReports = {
       }
     }
     ctx.missingRate = missingRate;
+    ctx.inReports = inReports;
+    ctx.excludedAccounts = accounts.filter(a => !UITabs.isIncludeIntoReports(a)).length;
     this._ctx = ctx;
     return ctx;
   },
@@ -234,6 +244,7 @@ const UIReports = {
     let desc = info.desc;
     if (ctx.home && !['accountTrend', 'accountBalance'].includes(s.type)) desc += `。金額以 ${ctx.home.name || ''} 計`;
     if (ctx.missingRate) desc += `（${ctx.missingRate} 筆找不到匯率，以 0 計）`;
+    if (ctx.excludedAccounts) desc += `。已排除 ${ctx.excludedAccounts} 個未勾選「計入報表」的帳本`;
     document.getElementById('reportDesc').textContent = desc;
 
     const bar = document.getElementById('reportToolbar');
@@ -529,7 +540,7 @@ const UIReports = {
       return [...ids].map(id => { const l = ctx.locationMap.get(id); return { id, label: l ? (l.name || l.title) : `地點 #${id}` }; }).sort(byTitle);
     }
     if (type === 'accountTrend' || type === 'accountBalance') {
-      const accs = [...ctx.accMap.values()].sort((a, b) =>
+      const accs = [...ctx.accMap.values()].filter(a => UITabs.isIncludeIntoReports(a)).sort((a, b) =>
         (b.is_active === '0' ? 0 : 1) - (a.is_active === '0' ? 0 : 1) || this._int(a.sort_order) - this._int(b.sort_order));
       return accs.map(a => ({ id: a._id, label: (a.title || `#${a._id}`) + (a.is_active === '0' ? '（已停用）' : '') }));
     }
@@ -669,8 +680,8 @@ const UIReports = {
       };
       for (const tx of txs) {
         if (this._int(tx.datetime) >= ends[i]) continue;
-        add(tx.from_account_id, this._int(tx.from_amount));
-        if (this._isSet(tx.to_account_id)) add(tx.to_account_id, this._int(tx.to_amount));
+        if (ctx.inReports(tx.from_account_id)) add(tx.from_account_id, this._int(tx.from_amount));
+        if (this._isSet(tx.to_account_id) && ctx.inReports(tx.to_account_id)) add(tx.to_account_id, this._int(tx.to_amount));
       }
       let v = 0;
       for (const [cur, amt] of byCur) v += this._convert(ctx, amt, cur, ctx.homeId, latest) || 0;

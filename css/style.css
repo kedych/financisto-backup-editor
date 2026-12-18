@@ -273,6 +273,22 @@ body.is-dragging::after {
 .tab-sort-num { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; min-width: 22px; }
 .tab-more { opacity: 0; width: 26px; height: 26px; flex: none; }
 .tab:hover .tab-more, .tab:focus-within .tab-more, .tab-more:focus-visible { opacity: 1; }
+.tab-flag {
+  flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px;
+  background: var(--surface-3); color: var(--text-muted);
+}
+.ledger-total {
+  flex: none; padding: 10px 12px; border-radius: var(--radius);
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.ledger-total:empty { display: none; }
+.ledger-total-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ledger-total-label { font-size: 12px; font-weight: 600; color: var(--text-sec); }
+.ledger-total-value { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ledger-total-parts { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ledger-total-parts > span { display: flex; justify-content: space-between; gap: 8px; color: var(--text-sec); }
+.ledger-total-cur { color: var(--text-muted); }
+.ledger-total-note { margin-top: 4px; font-size: 11.5px; color: var(--text-muted); }
 .tab-empty { display: block; padding: 16px 8px; color: var(--text-muted); font-size: 13px; text-align: center; }
 
 /* ── 右側內容 ── */

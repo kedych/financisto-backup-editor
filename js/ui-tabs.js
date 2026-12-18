@@ -33,9 +33,78 @@ const UITabs = {
    * @param {boolean} showSortNum
    * @param {Object}  view          - { query, hideZero, collapsed:Set }
    */
+  /** 帳本旗標（依 Financisto：欄位缺少時視為資料庫預設值 1） */
+  isActive(account) { return String(account.is_active) !== '0'; },
+  isIncludeIntoTotals(account) { return String(account.is_include_into_totals) !== '0'; },
+  isIncludeIntoReports(account) { return String(account.is_include_into_reports) !== '0'; },
+
+  /**
+   * 總帳：比照 Financisto（DatabaseAdapter.getAccountsTotalWithFilter + TotalCalculationTask）
+   *  - 只計入「啟用中」且勾選「Include into totals」的帳本（Account.shouldIncludeIntoTotals）
+   *  - 先依幣別加總，再以各幣別「最新匯率」換算成預設幣別
+   */
+  computeTotals(accounts, balances, currencies, rateRows) {
+    const curMap = new Map((currencies || []).map(c => [c._id, c]));
+    const home = (currencies || []).find(c => c.is_default === '1') || (currencies || [])[0] || null;
+    const byCur = new Map();
+    let included = 0, excluded = 0;
+    for (const a of accounts || []) {
+      if (!this.isActive(a)) continue;
+      if (!this.isIncludeIntoTotals(a)) { excluded++; continue; }
+      included++;
+      byCur.set(a.currency_id, (byCur.get(a.currency_id) || 0) + (balances.get(a._id) || 0));
+    }
+    // 最新匯率（直接或反向）
+    const latest = (from, to) => {
+      let best = null, inv = null;
+      for (const r of rateRows || []) {
+        const d = parseInt(r.rate_date || '0', 10);
+        if (r.from_currency_id === from && r.to_currency_id === to && (!best || d > best.d)) best = { d, rate: parseFloat(r.rate) };
+        if (r.from_currency_id === to && r.to_currency_id === from && (!inv || d > inv.d)) inv = { d, rate: parseFloat(r.rate) };
+      }
+      if (best) return best.rate;
+      if (inv && inv.rate) return 1 / inv.rate;
+      return null;
+    };
+    let total = 0;
+    const missing = [];
+    const parts = [];
+    for (const [curId, amount] of byCur) {
+      const cur = curMap.get(curId);
+      parts.push({ cur, amount });
+      if (!home || curId === home._id) { total += amount; continue; }
+      const rate = latest(curId, home._id);
+      if (rate === null) missing.push(cur ? cur.name : curId);
+      else total += Math.round(amount * rate);
+    }
+    parts.sort((a, b) => (a.cur === home ? -1 : b.cur === home ? 1 : 0));
+    return { home, total, parts, missing, included, excluded };
+  },
+
+  renderTotals(accounts, balances, currencies) {
+    const el = document.getElementById('ledgerTotal');
+    if (!el) return;
+    const data = AppState.backupData;
+    const t = this.computeTotals(accounts, balances, currencies, data ? data.tables.currency_exchange_rate : []);
+    const sym = this._esc(this._symbol(t.home));
+    const breakdown = t.parts.length > 1 || t.missing.length
+      ? `<div class="ledger-total-parts">${t.parts.map(p =>
+          `<span><span class="ledger-total-cur">${this._esc(p.cur ? p.cur.name : '')}</span><span class="${p.amount < 0 ? 'negative' : ''}">${this.formatMoney(p.amount, p.cur)}</span></span>`).join('')}</div>`
+      : '';
+    el.innerHTML = `
+      <div class="ledger-total-head">
+        <span class="ledger-total-label">總計</span>
+        <span class="ledger-total-value ${t.total < 0 ? 'negative' : ''}">${sym} ${this.formatMoney(t.total, t.home)}</span>
+      </div>
+      ${breakdown}
+      <div class="ledger-total-note">${t.included} 個帳本計入${t.excluded ? `・${t.excluded} 個未勾選「計入總額」` : ''}${t.missing.length ? `・<span class="negative">${this._esc(t.missing.join('、'))} 缺匯率未計入</span>` : ''}</div>`;
+    el.title = '只計入啟用中、且勾選「Include into totals（計入總額）」的帳本；外幣以最新匯率換算為預設幣別';
+  },
+
   render(accounts, currentAccountId, transactions, currencies, sortDir = 'asc', showSortNum = false, view = {}) {
     const nav = document.getElementById('tabBar');
     nav.innerHTML = '';
+    this.renderTotals(accounts, this._balances(transactions || []), currencies);
 
     const active = (accounts || []).filter(a => a.is_active !== '0');
     if (active.length === 0) {
@@ -113,6 +182,7 @@ const UITabs = {
     tab.innerHTML = `
       ${showSortNum ? `<span class="tab-sort-num">${this._esc(account.sort_order || '0')}</span>` : ''}
       <span class="tab-title">${this._esc(account.title)}</span>
+      ${this.isIncludeIntoTotals(account) ? '' : '<span class="tab-flag" title="未勾選「Include into totals」，不計入總計">不計</span>'}
       <span class="tab-balance ${balance < 0 ? 'negative' : ''}">${this.formatMoney(balance, currency)}</span>
       <button class="btn-icon tab-more" aria-label="${this._esc(account.title)} 的更多動作">${Icons.svg('more', 16)}</button>`;
 
